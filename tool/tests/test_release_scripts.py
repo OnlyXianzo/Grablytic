@@ -144,6 +144,20 @@ def test_validate_run_artifacts_and_zip_digest_and_zip_slip(tmp_path: Path):
     with pytest.raises(ValueError, match="expired"):
         vrr.validate_run_artifacts({"artifacts": expired})
 
+    # Optional non-release artifacts (such as grablytic-windows-x64-bundle) that
+    # expire must not block release recovery when all required artifacts exist.
+    with_expired_optional = [
+        *payloads,
+        {
+            "id": 999,
+            "name": "grablytic-windows-x64-bundle",
+            "expired": True,
+            "digest": None,
+        },
+    ]
+    selected_opt = vrr.validate_run_artifacts({"artifacts": with_expired_optional})
+    assert len(selected_opt) == len(vrr.REQUIRED_RELEASE_ARTIFACTS)
+
     missing = payloads[:-1]
     with pytest.raises(ValueError, match="Missing required release artifacts"):
         vrr.validate_run_artifacts({"artifacts": missing})
@@ -182,6 +196,7 @@ def test_validate_run_artifacts_and_zip_digest_and_zip_slip(tmp_path: Path):
 
 
 def test_classify_existing_releases_and_verify_draft_assets(tmp_path: Path):
+    """Test release classification, draft asset digest verification, and latest policy."""
     with pytest.raises(ValueError, match="Published release already exists"):
         vrr.classify_existing_releases(
             [{"id": 1, "tag_name": "v0.0.7", "draft": False}],
@@ -200,19 +215,56 @@ def test_classify_existing_releases_and_verify_draft_assets(tmp_path: Path):
     for name in vrr.expected_signed_release_files("0.0.7"):
         (staged / name).write_bytes(b"payload")
     sizes = vrr.validate_signed_release_dir(staged, "0.0.7")
+    digests = vrr.compute_signed_release_digests(staged, "0.0.7")
     assert len(sizes) == 32
+    assert len(digests) == 32
 
     draft_payload = {
         "id": 2,
         "draft": True,
         "tag_name": "v0.0.7",
-        "assets": [{"name": k, "size": v} for k, v in sizes.items()],
+        "assets": [
+            {"name": k, "size": v, "digest": digests[k]} for k, v in sizes.items()
+        ],
     }
     vrr.verify_draft_release_assets(
         draft_payload,
         tag_name="v0.0.7",
         expected_sizes=sizes,
+        expected_digests=digests,
     )
+
+    bad_digest = dict(draft_payload)
+    bad_digest["assets"] = [
+        {
+            "name": k,
+            "size": v,
+            "digest": "sha256:" + ("f" * 64) if i == 0 else digests[k],
+        }
+        for i, (k, v) in enumerate(sizes.items())
+    ]
+    with pytest.raises(ValueError, match="digest_mismatch="):
+        vrr.verify_draft_release_assets(
+            bad_digest,
+            tag_name="v0.0.7",
+            expected_sizes=sizes,
+            expected_digests=digests,
+        )
+
+    missing_digest = dict(draft_payload)
+    missing_digest["assets"] = [
+        {"name": k, "size": v}
+        if i == 0
+        else {"name": k, "size": v, "digest": digests[k]}
+        for i, (k, v) in enumerate(sizes.items())
+    ]
+    with pytest.raises(ValueError, match="digest_mismatch="):
+        vrr.verify_draft_release_assets(
+            missing_digest,
+            tag_name="v0.0.7",
+            expected_sizes=sizes,
+            expected_digests=digests,
+        )
 
     missing_sig = dict(draft_payload)
     missing_sig["assets"] = draft_payload["assets"][:-1]
@@ -221,4 +273,79 @@ def test_classify_existing_releases_and_verify_draft_assets(tmp_path: Path):
             missing_sig,
             tag_name="v0.0.7",
             expected_sizes=sizes,
+            expected_digests=digests,
         )
+
+
+def test_publish_only_failure_recovery_and_make_latest_policy():
+    """Verify publish-only job recovery checks, latest-tag ordering, and changelog scope."""
+    vrr.validate_publish_only_failure_jobs(
+        {
+            "jobs": [
+                {
+                    "name": "Verify (gate) / Python",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                {
+                    "name": "Release Preflight (tag & changelog)",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                {
+                    "name": "Build Android (universal)",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                {
+                    "name": "Build Linux (x64)",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                {
+                    "name": "Build Windows",
+                    "status": "completed",
+                    "conclusion": "success",
+                },
+                {
+                    "name": "Publish Release Assets",
+                    "status": "completed",
+                    "conclusion": "failure",
+                },
+            ]
+        },
+        run_id=42,
+    )
+
+    with pytest.raises(ValueError, match="upstream job"):
+        vrr.validate_publish_only_failure_jobs(
+            {
+                "jobs": [
+                    {
+                        "name": "Build Linux (x64)",
+                        "status": "completed",
+                        "conclusion": "failure",
+                    },
+                    {
+                        "name": "Publish Release Assets",
+                        "status": "completed",
+                        "conclusion": "failure",
+                    },
+                ]
+            },
+            run_id=42,
+        )
+
+    releases = [
+        {"tag_name": "v0.0.7", "draft": False, "prerelease": False},
+        {"tag_name": "v0.0.5", "draft": False, "prerelease": False},
+    ]
+    assert vrr.should_mark_latest(releases, "v0.0.6") is False
+    assert vrr.should_mark_latest(releases, "v0.0.7") is True
+    assert vrr.should_mark_latest(releases, "v0.0.8") is True
+
+    real_changelog = (
+        Path(__file__).resolve().parents[2] / "docs" / "CHANGELOG.md"
+    ).read_text(encoding="utf-8")
+    v006_notes = ern.extract_release_notes(real_changelog, "v0.0.6")
+    assert "Errata (2026-12-06)" not in v006_notes

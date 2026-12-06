@@ -73,6 +73,23 @@ def expected_signed_release_files(version: str) -> tuple[str, ...]:
     return (*base, *(f"{name}.sigstore.json" for name in base))
 
 
+def _sha256_digest(path: Path) -> str:
+    """Compute lowercase GitHub API digest string `'sha256:<hex>'` for `path`."""
+    hasher = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return "sha256:" + hasher.hexdigest()
+
+
+def _parse_semver(tag_name: str) -> tuple[int, int, int] | None:
+    """Parse `(major, minor, patch)` from a `vX.Y.Z` tag, or None."""
+    match = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", tag_name.strip())
+    if not match:
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
 def validate_tag_name(tag_name: str) -> str:
     """Validate that `tag_name` is a safe single git tag name."""
     tag = tag_name.strip()
@@ -154,6 +171,7 @@ def validate_workflow_run(
     expected_workflow_path: str,
     expected_sha: str,
     allowed_events: tuple[str, ...] = ("workflow_dispatch", "push"),
+    allow_failed_conclusion: bool = False,
 ) -> dict[str, Any]:
     """Fail closed unless `run` matches repository, workflow, status, and SHA."""
     run_id = run.get("id")
@@ -196,7 +214,10 @@ def validate_workflow_run(
 
     status = run.get("status")
     conclusion = run.get("conclusion")
-    if status != "completed" or conclusion != "success":
+    allowed_conclusions = (
+        ("success", "failure") if allow_failed_conclusion else ("success",)
+    )
+    if status != "completed" or conclusion not in allowed_conclusions:
         raise ValueError(
             f"Run {run_id} is not a completed successful run "
             f"(status={status!r}, conclusion={conclusion!r})."
@@ -212,6 +233,43 @@ def validate_workflow_run(
         )
 
     return run
+
+
+def validate_publish_only_failure_jobs(
+    jobs_payload: dict[str, Any],
+    *,
+    run_id: int,
+    publish_job_prefix: str = "Publish Release Assets",
+) -> None:
+    """Allow failed run recovery only when build and verify jobs all succeeded."""
+    jobs = jobs_payload.get("jobs")
+    if not isinstance(jobs, list) or not jobs:
+        raise ValueError(f"Run {run_id} has no job records to verify.")
+
+    seen_non_publish = 0
+    saw_publish_failure = False
+    for job in jobs:
+        if not isinstance(job, dict):
+            continue
+        name = str(job.get("name") or "")
+        status = job.get("status")
+        conclusion = job.get("conclusion")
+        if name.startswith(publish_job_prefix):
+            if status == "completed" and conclusion in ("failure", "cancelled"):
+                saw_publish_failure = True
+            continue
+        seen_non_publish += 1
+        if status != "completed" or conclusion != "success":
+            raise ValueError(
+                f"Run {run_id} upstream job {name!r} did not succeed "
+                f"(status={status!r}, conclusion={conclusion!r})."
+            )
+
+    if seen_non_publish == 0 or not saw_publish_failure:
+        raise ValueError(
+            f"Run {run_id} failed outside {publish_job_prefix!r} and cannot "
+            "be recovered without a clean build run."
+        )
 
 
 def select_latest_successful_run(
@@ -260,6 +318,7 @@ def validate_run_artifacts(
     if not isinstance(artifacts, list) or not artifacts:
         raise ValueError("Workflow run has no artifacts.")
 
+    required_set = set(required_names)
     by_name: dict[str, dict[str, Any]] = {}
     for artifact in artifacts:
         if not isinstance(artifact, dict):
@@ -267,6 +326,8 @@ def validate_run_artifacts(
         name = artifact.get("name")
         if not isinstance(name, str) or not name:
             raise ValueError(f"Artifact missing name: {artifact!r}")
+        if name not in required_set:
+            continue
         if name in by_name:
             raise ValueError(f"Duplicate artifact name in run: {name!r}")
         if artifact.get("expired") is True:
@@ -379,6 +440,13 @@ def validate_signed_release_dir(staged_dir: Path, version: str) -> dict[str, int
     return {p.name: p.stat().st_size for p in paths}
 
 
+def compute_signed_release_digests(staged_dir: Path, version: str) -> dict[str, str]:
+    """Verify all 32 signed release files and return their SHA-256 digests."""
+    expected = expected_signed_release_files(version)
+    paths = _validate_exact_files(staged_dir, expected, label="signed release files")
+    return {p.name: _sha256_digest(p) for p in paths}
+
+
 def _validate_exact_files(
     staged_dir: Path,
     expected: tuple[str, ...],
@@ -445,13 +513,33 @@ def classify_existing_releases(
     return drafts[0] if drafts else None
 
 
+def should_mark_latest(releases: list[dict[str, Any]], tag_name: str) -> bool:
+    """Return True if `tag_name` is at least as new as every published release."""
+    target_ver = _parse_semver(tag_name)
+    if target_ver is None:
+        return True
+    for rel in releases:
+        if not isinstance(rel, dict):
+            continue
+        if rel.get("draft") is not False or rel.get("prerelease") is True:
+            continue
+        other_tag = rel.get("tag_name")
+        if not isinstance(other_tag, str):
+            continue
+        other_ver = _parse_semver(other_tag)
+        if other_ver is not None and other_ver > target_ver:
+            return False
+    return True
+
+
 def verify_draft_release_assets(
     release_payload: dict[str, Any],
     *,
     tag_name: str,
     expected_sizes: dict[str, int],
+    expected_digests: dict[str, str],
 ) -> None:
-    """Confirm a draft release holds exact verified files before promotion."""
+    """Confirm a draft release holds exact verified files, sizes, and digests."""
     if release_payload.get("draft") is not True:
         raise ValueError(f"Release for {tag_name} is not a draft before promotion.")
     if release_payload.get("tag_name") != tag_name:
@@ -465,25 +553,36 @@ def verify_draft_release_assets(
         raise ValueError(f"Draft release for {tag_name} has invalid assets list.")
 
     actual_sizes: dict[str, int] = {}
+    actual_digests: dict[str, str] = {}
     for asset in assets:
         if not isinstance(asset, dict):
             continue
         name = asset.get("name")
         size = asset.get("size")
+        digest = (asset.get("digest") or "").strip().lower()
         if isinstance(name, str) and isinstance(size, int):
             actual_sizes[name] = size
+            if DIGEST_RE.fullmatch(digest):
+                actual_digests[name] = digest
 
     missing = sorted(name for name in expected_sizes if name not in actual_sizes)
     unexpected = sorted(name for name in actual_sizes if name not in expected_sizes)
-    mismatched = sorted(
+    size_bad = sorted(
         name
         for name, want_size in expected_sizes.items()
         if name in actual_sizes and actual_sizes[name] != want_size
     )
-    if missing or unexpected or mismatched:
+    digest_bad = sorted(
+        name
+        for name, want_digest in expected_digests.items()
+        if name in actual_sizes
+        and actual_digests.get(name) != want_digest.strip().lower()
+    )
+    if missing or unexpected or size_bad or digest_bad:
         raise ValueError(
             f"Draft release asset verification failed for {tag_name}: "
-            f"missing={missing}, unexpected={unexpected}, size_mismatch={mismatched}"
+            f"missing={missing}, unexpected={unexpected}, "
+            f"size_mismatch={size_bad}, digest_mismatch={digest_bad}"
         )
 
 
@@ -576,7 +675,13 @@ def _cmd_resolve_and_download(args: argparse.Namespace) -> int:
             expected_workflow_id=workflow_id,
             expected_workflow_path=args.workflow_path,
             expected_sha=args.tag_sha,
+            allow_failed_conclusion=True,
         )
+        if run.get("conclusion") == "failure":
+            jobs_payload = _gh_api_json(
+                f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"
+            )
+            validate_publish_only_failure_jobs(jobs_payload, run_id=run_id)
     else:
         runs_payload = _gh_api_json(
             f"repos/{repo}/actions/workflows/{workflow_id}/runs"
@@ -667,6 +772,46 @@ def _upload_draft_assets(repo: str, tag: str, files: list[Path]) -> None:
             time.sleep(attempt * 2)
 
 
+def _prepare_draft_release(
+    repo: str,
+    tag: str,
+    build_sha: str,
+    notes_body: str,
+    existing: dict[str, Any] | None,
+) -> int:
+    """Create or reset a draft release and return its numeric release ID."""
+    draft_payload = {
+        "tag_name": tag,
+        "target_commitish": build_sha,
+        "name": f"Grablytic {tag}",
+        "body": notes_body,
+        "draft": True,
+        "prerelease": False,
+    }
+    if existing is None:
+        created = _gh_api_json(
+            f"repos/{repo}/releases",
+            method="POST",
+            payload=draft_payload,
+        )
+        return int(created["id"])
+
+    release_id = int(existing["id"])
+    for asset in existing.get("assets", []):
+        asset_id = asset.get("id")
+        if isinstance(asset_id, int):
+            _gh_api_json(
+                f"repos/{repo}/releases/assets/{asset_id}",
+                method="DELETE",
+            )
+    _gh_api_json(
+        f"repos/{repo}/releases/{release_id}",
+        method="PATCH",
+        payload=draft_payload,
+    )
+    return release_id
+
+
 def _cmd_publish_draft(args: argparse.Namespace) -> int:
     """Create/refresh a draft release, verify uploaded assets, and promote it."""
     tag = validate_tag_name(args.tag)
@@ -683,46 +828,15 @@ def _cmd_publish_draft(args: argparse.Namespace) -> int:
 
     assets_dir = Path(args.assets_dir)
     expected_sizes = validate_signed_release_dir(assets_dir, version)
+    expected_digests = compute_signed_release_digests(assets_dir, version)
     notes_body = Path(args.notes_file).read_text(encoding="utf-8")
     if not notes_body.strip():
         raise ValueError("Release notes file is empty.")
 
-    existing = classify_existing_releases(_list_releases_paginated(repo), tag)
-    if existing is not None:
-        release_id = int(existing["id"])
-        for asset in existing.get("assets", []):
-            asset_id = asset.get("id")
-            if isinstance(asset_id, int):
-                _gh_api_json(
-                    f"repos/{repo}/releases/assets/{asset_id}",
-                    method="DELETE",
-                )
-        _gh_api_json(
-            f"repos/{repo}/releases/{release_id}",
-            method="PATCH",
-            payload={
-                "tag_name": tag,
-                "target_commitish": build_sha,
-                "name": f"Grablytic {tag}",
-                "body": notes_body,
-                "draft": True,
-                "prerelease": False,
-            },
-        )
-    else:
-        created = _gh_api_json(
-            f"repos/{repo}/releases",
-            method="POST",
-            payload={
-                "tag_name": tag,
-                "target_commitish": build_sha,
-                "name": f"Grablytic {tag}",
-                "body": notes_body,
-                "draft": True,
-                "prerelease": False,
-            },
-        )
-        release_id = int(created["id"])
+    releases = _list_releases_paginated(repo)
+    existing = classify_existing_releases(releases, tag)
+    mark_latest = "true" if should_mark_latest(releases, tag) else "false"
+    release_id = _prepare_draft_release(repo, tag, build_sha, notes_body, existing)
 
     upload_paths = [assets_dir / name for name in sorted(expected_sizes)]
     _upload_draft_assets(repo, tag, upload_paths)
@@ -732,6 +846,7 @@ def _cmd_publish_draft(args: argparse.Namespace) -> int:
         draft_state,
         tag_name=tag,
         expected_sizes=expected_sizes,
+        expected_digests=expected_digests,
     )
 
     # Re-verify tag binding immediately before atomic promotion.
@@ -752,11 +867,19 @@ def _cmd_publish_draft(args: argparse.Namespace) -> int:
             "body": notes_body,
             "draft": False,
             "prerelease": False,
-            "make_latest": "true",
+            "make_latest": mark_latest,
         },
     )
     if promoted.get("draft") is not False:
         raise ValueError(f"Release {tag} failed to transition out of draft.")
+
+    # Verify the remote tag target matches build_sha after promotion too.
+    check_tag_matches_build_sha(
+        _ls_remote_tags(args.remote, tag),
+        tag,
+        build_sha,
+        require_exists=True,
+    )
     print(f"Published verified release {tag} (id={release_id}, commit={build_sha})")
     return 0
 

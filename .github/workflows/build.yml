@@ -45,6 +45,8 @@ jobs:
     if: ${{ inputs.publish_to_release != false }}
     needs: [verify]
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.preflight.outputs.tag }}
     permissions:
       contents: read
     steps:
@@ -53,13 +55,19 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: Verify tag binding, curated changelog, and release state
+      - name: Verify ref policy, tag binding, curated changelog, and release state
+        id: preflight
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           BUILD_SHA: ${{ github.sha }}
+          EVENT_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
+          if ! printf '%s' "$EVENT_REF" | grep -Eq '^refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$'; then
+            echo "::error::Releases must run from refs/heads/main or a version tag, got $EVENT_REF"
+            exit 1
+          fi
           V=$(grep '^version:' pubspec.yaml | awk '{print $2}')
           TAG="v${V%%+*}"
           echo "Checking release readiness for $TAG at $BUILD_SHA"
@@ -77,6 +85,7 @@ jobs:
           classify_existing_releases(releases, tag)
           print(f"Preflight passed for {tag}")
           PY
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
   android:
     name: Build Android (${{ matrix.variant }})
@@ -473,7 +482,10 @@ jobs:
     # Skipped when reused by nightly (which publishes to the rolling tag
     # itself). `!= false` runs on manual dispatch unless opted out.
     if: ${{ inputs.publish_to_release != false }}
-    needs: [android, linux, windows]
+    needs: [release-preflight, android, linux, windows]
+    concurrency:
+      group: publish-release-${{ needs.release-preflight.outputs.tag || github.ref_name }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
