@@ -168,3 +168,15 @@ does not retry against a different repository.
 - **Opt-in storage.** Cookies and logins are optional and live in private app
   storage, never in the settings blob.
 - **User control.** Settings can wipe app data, logs and stored cookies.
+
+## Release Integrity
+
+- **Signed releases.** `build.yml` and `publish-release.yml` publish
+  `SHA256SUMS` and keyless Cosign `.sigstore.json` bundles scoped to the exact
+  repository, workflow path, and commit SHA, then verify draft assets by name,
+  byte size, and GitHub API SHA-256 digest before promotion. Historical
+  `v0.0.6` assets predated signing and remain unsigned.
+- **Tag protection and concurrency.** Both publishing jobs share a repository
+  `publish-release-<tag>` concurrency group (`cancel-in-progress: false`).
+  Configure a GitHub tag ruleset blocking force-updates and deletions of `v*`
+  tags so released tags stay pinned to their verified build commit.

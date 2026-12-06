@@ -287,20 +287,27 @@ stages all 32 files into a **private draft** release bound to `github.sha`,
 and only promotes the draft public (`--draft=false`, `--latest`) once every
 draft asset matches.
 
-### Hardened Re-Publish / Recovery (`publish-release.yml`)
+### Hardened Recovery (`publish-release.yml`)
 
-Use `publish-release.yml` when re-publishing from an existing verified build run
-after a tag exists:
+Use `publish-release.yml` when recovering a **missing release or an existing
+draft release** from a verified build run after a tag exists (it refuses to
+run if a published release already exists for that tag):
 
 1. `tag_name` is validated (`git check-ref-format`) and peeled to `TAG_SHA`,
    and `pubspec.yaml` plus `docs/CHANGELOG.md` are verified at `TAG_SHA`.
 2. Both an explicit `run_id` and auto-resolved run IDs pass identical
    provenance checks in `tool/validate_release_run.py`: canonical workflow ID
    and path (`.github/workflows/build.yml`), repository and `head_repository`,
-   allowed trigger event, `completed`/`success` status, and `head_sha == TAG_SHA`.
+   allowed trigger event, `head_sha == TAG_SHA`, and completion status. If
+   a primary `build.yml` run built all artifacts cleanly and only its
+   `Publish Release Assets` job failed, pass its explicit `run_id` (or rerun
+   failed jobs in Actions); `validate_release_run.py` verifies every upstream
+   verification, preflight, and build job succeeded before accepting it.
 3. Each required artifact zip is downloaded and checked against the GitHub
-   Actions API `sha256` digest before extraction, then signed, verified with
-   Cosign, uploaded to a private draft, and promoted atomically.
+   Actions API `sha256` digest before extraction, signed locally with Cosign,
+   verified locally before upload, uploaded to a private draft (checked by name,
+   byte size, and GitHub API SHA-256 digest), and promoted atomically under a
+   shared `publish-release-<tag>` concurrency lock.
 
 ```bash
 # 1. Primary single-dispatch build + sign + curated notes + draft promotion

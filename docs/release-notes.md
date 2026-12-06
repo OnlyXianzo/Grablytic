@@ -92,13 +92,19 @@ python3 tool/check_doc_links.py                 # docs still resolve
 python3 tool/check_version_literals.py          # no version literal crept back in
 ```
 
-Then dispatch **Build and Release** from `main`. It runs the verify gate and
-`release-preflight` (tag binding plus curated changelog extraction), builds
-every platform, generates `SHA256SUMS` and `.sigstore.json` Cosign bundles,
-verifies every signature fail-closed inside a private draft release, and
-promotes the release publicly once every check passes. **Publish Release Assets**
-remains available for recovering or re-publishing a tagged build run after the
-tag exists, enforcing the same provenance, digest, and signing gates.
+Then dispatch **Build and Release** from `main` (tagged dispatch from a `vX.Y.Z`
+tag or `main` only; other branches are rejected in preflight). It runs the
+verify gate and `release-preflight`, builds every platform, generates
+`SHA256SUMS` and `.sigstore.json` Cosign bundles, verifies every checksum and
+Cosign bundle on the local staged files before upload, uploads all 32 files into
+a private draft release, verifies every draft asset's name, byte size, and
+GitHub API SHA-256 digest, and promotes the draft publicly (setting
+`make_latest` only when no newer release exists). **Publish Release Assets**
+can recover a missing release or existing draft from a tagged build run after
+the tag exists, using a shared `publish-release-<tag>` concurrency group to
+serialize concurrent publishes. Configure a GitHub repository tag protection
+ruleset blocking updates/deletions on `v*` tags so published tags stay bound to
+their verified commit.
 
 ## Housekeeping in `CHANGELOG.md`
 

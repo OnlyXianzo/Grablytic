@@ -47,7 +47,7 @@
 | Cookie auth | In-app WebView → Netscape cookie export | Cookie WebView / cookies path |
 | Session flags | Per-site login state (YouTube, Instagram, Twitter, Bilibili, Twitch) | Accounts |
 | PO Tokens | Local `po_token` solver stubs (`PO_TOKEN_SOLVER_ENABLED` off by default); `yt-dlp-ejs` handles live YouTube challenge solving | Automatic |
-| JS runtimes | Android: `node` → `deno` (Node preferred when present; `-deno` APKs bundle Deno). Desktop: `deno` → `qjs` (PATH) → `node`. `ejs:github` solvers via `yt-dlp-ejs` | Diagnostics shows `js_runtime` |
+| JS runtimes | Android: `node` → `deno` (Node preferred when present; `-deno` APKs bundle Deno). Desktop: `deno` → `qjs` (`qjs` on PATH plus the optional Python `quickjs` binding) → `node`. `ejs:github` solvers via `yt-dlp-ejs` | Diagnostics shows `js_runtime` |
 | Extractor strategy | `player_client = ["default", "mweb"]` multi-client (never forced single) | Automatic |
 | Anonymous first | `anonymous_first` tries no-auth before cookies | Privacy |
 
