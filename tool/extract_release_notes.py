@@ -31,9 +31,7 @@ def normalize_version(tag_or_version: str) -> str:
 
 def _section_heading_pattern(version: str) -> re.Pattern[str]:
     escaped = re.escape(version)
-    return re.compile(
-        rf"^##\s+(?:\[)?v?{escaped}(?:\])?(?:\s+(?:[—–-]|\()|\s*$)"
-    )
+    return re.compile(rf"^##\s+(?:\[)?v?{escaped}(?:\])?(?:\s+(?:[—–-]|\()|\s*$)")
 
 
 def extract_release_notes(changelog_text: str, tag_or_version: str) -> str:

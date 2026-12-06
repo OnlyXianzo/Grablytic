@@ -110,15 +110,11 @@ def test_no_secret_is_interpolated_into_a_shell_script():
 
 
 def test_release_workflows_do_not_publish_unsigned_or_generated_notes():
-    build_text = (
-        open(os.path.join(WORKFLOWS, "build.yml"), encoding="utf-8").read()
-    )
-    publish_text = (
-        open(os.path.join(WORKFLOWS, "publish-release.yml"), encoding="utf-8").read()
-    )
-    nightly_text = (
-        open(os.path.join(WORKFLOWS, "nightly.yml"), encoding="utf-8").read()
-    )
+    build_text = open(os.path.join(WORKFLOWS, "build.yml"), encoding="utf-8").read()
+    publish_text = open(
+        os.path.join(WORKFLOWS, "publish-release.yml"), encoding="utf-8"
+    ).read()
+    nightly_text = open(os.path.join(WORKFLOWS, "nightly.yml"), encoding="utf-8").read()
 
     assert "--generate-notes" not in build_text
     assert "extract_release_notes.py" in build_text

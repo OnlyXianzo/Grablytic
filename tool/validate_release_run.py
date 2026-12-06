@@ -137,7 +137,9 @@ def check_tag_matches_build_sha(
     remote_sha = resolve_remote_tag_sha(ls_remote_output, tag_name)
     if remote_sha is None:
         if require_exists:
-            raise ValueError(f"Required release tag {tag_name} does not exist on origin.")
+            raise ValueError(
+                f"Required release tag {tag_name} does not exist on origin."
+            )
         return "absent"
     if remote_sha != sha:
         raise ValueError(
@@ -753,7 +755,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_tag = sub.add_parser("check-tag", help="Verify remote tag matches build commit SHA")
+    p_tag = sub.add_parser(
+        "check-tag", help="Verify remote tag matches build commit SHA"
+    )
     p_tag.add_argument("--tag", required=True)
     p_tag.add_argument("--sha", required=True)
     p_tag.add_argument("--remote", default="origin")

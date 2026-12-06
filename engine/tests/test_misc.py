@@ -225,7 +225,9 @@ class TestScanResumeCandidates:
             assert names == {"depth4.part"}
             assert result["total"] == 1
 
-    def test_ignores_standalone_aria2_and_fragment_chunks_while_flagging_companion_aria2(self):
+    def test_ignores_standalone_aria2_and_fragment_chunks_while_flagging_companion_aria2(
+        self,
+    ):
         with tempfile.TemporaryDirectory() as tmpdir:
             open(os.path.join(tmpdir, "standalone.mp4.aria2"), "w").close()
             open(os.path.join(tmpdir, "clip.mp4.part-Frag3.part"), "w").close()

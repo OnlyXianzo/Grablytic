@@ -49,7 +49,9 @@ def test_extract_release_notes_does_not_prefix_match_prerelease_or_longer_versio
 
 def test_extract_release_notes_fails_on_empty_or_missing_section():
     with pytest.raises(ValueError, match="empty"):
-        ern.extract_release_notes("## v0.0.7 — 2026-11-01\n\n## v0.0.6 — 2026-10-21\nBody.\n", "0.0.7")
+        ern.extract_release_notes(
+            "## v0.0.7 — 2026-11-01\n\n## v0.0.6 — 2026-10-21\nBody.\n", "0.0.7"
+        )
     with pytest.raises(ValueError, match="No curated changelog section"):
         ern.extract_release_notes(SAMPLE_CHANGELOG, "v9.9.9")
 
@@ -57,10 +59,7 @@ def test_extract_release_notes_fails_on_empty_or_missing_section():
 def test_resolve_remote_tag_sha_prefers_peeled_annotated_commit():
     tag_obj_sha = "1" * 40
     commit_sha = "a" * 40
-    ls_out = (
-        f"{tag_obj_sha}\trefs/tags/v0.0.7\n"
-        f"{commit_sha}\trefs/tags/v0.0.7^{{}}\n"
-    )
+    ls_out = f"{tag_obj_sha}\trefs/tags/v0.0.7\n{commit_sha}\trefs/tags/v0.0.7^{{}}\n"
     assert vrr.resolve_remote_tag_sha(ls_out, "v0.0.7") == commit_sha
     assert vrr.check_tag_matches_build_sha(ls_out, "v0.0.7", commit_sha) == "matched"
     with pytest.raises(ValueError, match="does not match build commit"):
