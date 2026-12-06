@@ -240,6 +240,7 @@ def parse_lcov(path: Path, seen: set | None = None) -> tuple[int, int, int]:
 
 
 def main() -> int:
+    """CLI entry point to enforce the Flutter line-coverage floor."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "lcov_file",
@@ -253,7 +254,7 @@ def main() -> int:
         type=float,
         default=DEFAULT_FLOOR,
         metavar="PERCENT",
-        help=f"minimum project-lib line coverage (default: {DEFAULT_FLOOR:g}%)",
+        help=f"minimum project-lib line coverage (default: {DEFAULT_FLOOR:g}%%)",
     )
     parser.add_argument(
         "--max-unloaded",

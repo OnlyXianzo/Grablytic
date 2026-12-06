@@ -385,6 +385,7 @@ def _validate_exact_files(
     *,
     label: str,
 ) -> list[Path]:
+    """Ensure `staged_dir` contains exact non-empty files matching `expected`."""
     missing: list[str] = []
     empty: list[str] = []
     paths: list[Path] = []
@@ -492,6 +493,7 @@ def _gh_api_json(
     method: str = "GET",
     payload: dict[str, Any] | None = None,
 ) -> Any:
+    """Invoke `gh api` for JSON endpoints and decode stdout."""
     cmd = ["gh", "api", "-X", method, endpoint]
     stdin_data: str | None = None
     if payload is not None:
@@ -510,6 +512,7 @@ def _gh_api_json(
 
 
 def _gh_api_download_to_file(endpoint: str, dest_path: Path) -> None:
+    """Stream binary output from `gh api` to `dest_path`."""
     with open(dest_path, "wb") as fh:
         subprocess.run(
             ["gh", "api", endpoint],
@@ -520,6 +523,7 @@ def _gh_api_download_to_file(endpoint: str, dest_path: Path) -> None:
 
 
 def _ls_remote_tags(remote: str, tag: str) -> str:
+    """Query remote refs and peeled tag targets via `git ls-remote`."""
     proc = subprocess.run(
         [
             "git",
@@ -537,6 +541,7 @@ def _ls_remote_tags(remote: str, tag: str) -> str:
 
 
 def _cmd_check_tag(args: argparse.Namespace) -> int:
+    """Execute the `check-tag` subcommand."""
     ls_out = _ls_remote_tags(args.remote, args.tag)
     status = check_tag_matches_build_sha(
         ls_out,
@@ -549,6 +554,7 @@ def _cmd_check_tag(args: argparse.Namespace) -> int:
 
 
 def _cmd_resolve_and_download(args: argparse.Namespace) -> int:
+    """Execute `resolve-and-download` to fetch digest-verified build artifacts."""
     validate_tag_name(args.tag)
     repo = args.repo.strip()
     workflow_file = Path(args.workflow_path).name
@@ -615,12 +621,14 @@ def _cmd_resolve_and_download(args: argparse.Namespace) -> int:
 
 
 def _cmd_verify_payloads(args: argparse.Namespace) -> int:
+    """Execute `verify-payloads` against a staged release artifact directory."""
     paths = validate_release_payloads(Path(args.dir), args.version)
     print(f"Verified {len(paths)} release payload(s) for v{args.version.lstrip('v')}")
     return 0
 
 
 def _list_releases_paginated(repo: str) -> list[dict[str, Any]]:
+    """List all GitHub releases (including drafts) across pages for `repo`."""
     proc = subprocess.run(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"],
         capture_output=True,
@@ -636,6 +644,7 @@ def _list_releases_paginated(repo: str) -> list[dict[str, Any]]:
 
 
 def _upload_draft_assets(repo: str, tag: str, files: list[Path]) -> None:
+    """Upload verified release files to a draft release with retry backoff."""
     cmd = [
         "gh",
         "release",
@@ -659,6 +668,7 @@ def _upload_draft_assets(repo: str, tag: str, files: list[Path]) -> None:
 
 
 def _cmd_publish_draft(args: argparse.Namespace) -> int:
+    """Create/refresh a draft release, verify uploaded assets, and promote it."""
     tag = validate_tag_name(args.tag)
     repo = args.repo.strip()
     version = tag.lstrip("v")

@@ -30,6 +30,7 @@ def normalize_version(tag_or_version: str) -> str:
 
 
 def _section_heading_pattern(version: str) -> re.Pattern[str]:
+    """Build the heading regex matching a changelog section for `version`."""
     escaped = re.escape(version)
     return re.compile(
         rf"^##\s+(?:\[)?v?{escaped}(?:\])?(?:\s+(?:[\u2014\u2013-]|\()|\s*$)"

@@ -46,6 +46,7 @@ def _is_resumable_part_file(name: str) -> bool:
 
 
 def _attempts_path(cache_dir: str) -> str:
+    """Return path to the resume-strike JSON file inside data_dir or cache_dir."""
     try:
         from grablytic_engine.paths import get_paths
 
@@ -58,8 +59,9 @@ def _attempts_path(cache_dir: str) -> str:
 
 
 def _load_attempts(cache_dir: str) -> dict:
+    """Load persisted per-path resume attempt counts, or return an empty dict."""
     try:
-        with open(_attempts_path(cache_dir), "r", encoding="utf-8") as f:
+        with open(_attempts_path(cache_dir), encoding="utf-8") as f:
             data = json.load(f)
             return data if isinstance(data, dict) else {}
     except (FileNotFoundError, json.JSONDecodeError, OSError, ValueError):
@@ -67,6 +69,7 @@ def _load_attempts(cache_dir: str) -> dict:
 
 
 def _save_attempts(cache_dir: str, attempts: dict) -> None:
+    """Atomically write resume attempt counts via a temporary file."""
     path = _attempts_path(cache_dir)
     tmp = path + ".tmp"
     try:
@@ -78,6 +81,7 @@ def _save_attempts(cache_dir: str, attempts: dict) -> None:
 
 
 def _is_strictly_contained(parent: str, child: str) -> bool:
+    """Return True when `child` resolves strictly inside `parent`."""
     try:
         real_parent = os.path.realpath(parent)
         real_child = os.path.realpath(child)
@@ -202,6 +206,7 @@ def _iter_part_files(
 
 
 def _clamp_int(value, default: int, minimum: int, maximum: int | None = None) -> int:
+    """Parse `value` as int with fallback and clamp to `[minimum, maximum]`."""
     try:
         parsed = int(value)
     except (TypeError, ValueError):
@@ -212,6 +217,7 @@ def _clamp_int(value, default: int, minimum: int, maximum: int | None = None) ->
 
 
 def _resolve_info_json_path(filepath: str) -> str:
+    """Find the most likely `.info.json` sidecar path for a `.part` download."""
     clean_stem = _strip_part_suffix(filepath)
     info_path = clean_stem + ".info.json"
     if os.path.exists(info_path):
@@ -231,6 +237,7 @@ def _resolve_info_json_path(filepath: str) -> str:
 
 
 def _read_likely_url(filepath: str) -> str | None:
+    """Read webpage/original/direct URL from a bounded `.info.json` sidecar."""
     info_path = _resolve_info_json_path(filepath)
     if not os.path.exists(info_path):
         return None
@@ -253,6 +260,7 @@ def _read_likely_url(filepath: str) -> str | None:
 def _build_candidate(
     filepath: str, now: float, max_age: int, strikes: dict, max_attempts: int
 ) -> dict | None:
+    """Build one serialized resume-candidate record from disk state and strikes."""
     try:
         stat = os.stat(filepath)
     except OSError:
