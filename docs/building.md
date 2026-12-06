@@ -7,7 +7,7 @@
 
 | Dependency | Version | Notes |
 |---|---|---|
-| Flutter SDK | stable (3.x) | Install via `flutter upgrade` or your package manager |
+| Flutter SDK | 3.47.7 (stable 3.x) | CI pins `3.47.7` (`3.50+` deprecates `flutter/material.dart` and raises min Gradle to `9.3.1`) |
 | Dart | 3.11+ | `environment.sdk` in `pubspec.yaml` |
 | Python | 3.11+ | Required for the engine and Chaquopy (Android) |
 | Android SDK | 35 | `compileSdk` is `max(flutter.compileSdkVersion, 35)` |

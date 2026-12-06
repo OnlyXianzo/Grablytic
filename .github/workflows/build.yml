@@ -144,6 +144,7 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
+          flutter-version: "3.47.7"
 
       # The values come from `env:`, so the shell sees data (#121). `printf '%s'`
       # keeps a trailing newline out of the base64 payload and decodes a paste
@@ -254,7 +255,7 @@ jobs:
       - name: Set up Flutter (Linux ARM64)
         if: matrix.arch == 'arm64'
         run: |
-          git clone --depth 1 -b stable https://github.com/flutter/flutter.git $HOME/flutter
+          git clone --depth 1 -b 3.47.7 https://github.com/flutter/flutter.git $HOME/flutter
           git config --global --add safe.directory "$HOME/flutter"
           echo "$HOME/flutter/bin" >> $GITHUB_PATH
           $HOME/flutter/bin/flutter precache --linux
@@ -264,6 +265,7 @@ jobs:
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
+          flutter-version: "3.47.7"
 
       - run: flutter pub get
 
@@ -426,6 +428,7 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
+          flutter-version: "3.47.7"
 
       - run: flutter pub get
 
