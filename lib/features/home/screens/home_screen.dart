@@ -1603,8 +1603,8 @@ class _EngineStatusBannerState extends ConsumerState<_EngineStatusBanner> {
 ///
 /// The scan is a Python call, so mounting this section used to start the
 /// engine (through `ResumeNotifier`'s constructor, before #91). Now it either
-/// sees a `*.part` file in the download folder or an engine that is already
-/// up, and only then asks for the scan.
+/// sees a resumable `*.part` file in the download/cache folders (up to depth 4)
+/// or an engine that is already up, and only then asks for the scan.
 class _ResumeScanSection extends ConsumerStatefulWidget {
   const _ResumeScanSection();
 
@@ -1615,7 +1615,7 @@ class _ResumeScanSection extends ConsumerStatefulWidget {
 class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
   bool _requestedScan = false;
 
-  /// Whether the download folder holds at least one `*.part` file.
+  /// Whether the download or cache folders hold at least one `*.part` file.
   ///
   /// This is the evidence that makes the card worth an engine start. Without
   /// it the card can only appear after something else started the engine —
@@ -1639,8 +1639,7 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
     } on Exception {
       // No platform channel (tests, unsupported host): probe what we have.
     }
-    // Same two roots the resume scan covers, walked the same way. A nested
-    // download used to be invisible here, so the card never rendered.
+    // Same two roots and depth bound (4 levels) as `resume.py`.
     final found = await hasPartialDlFiles(roots);
     if (!mounted) return;
     setState(() => _hasPartialFiles = found);
@@ -1676,6 +1675,7 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
       });
     }
 
+    final resumeNotifier = ref.read(resumeProvider.notifier);
     final resumeState = ref.watch(resumeProvider);
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -1688,15 +1688,33 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const SizedBox(height: 24),
-            Text(
-              'Interrupted downloads',
-              style: textTheme.titleSmall?.copyWith(
-                color: colorScheme.onSurface,
-                fontWeight: FontWeight.w600,
-              ),
+            Row(
+              children: [
+                Text(
+                  'Interrupted downloads',
+                  style: textTheme.titleSmall?.copyWith(
+                    color: colorScheme.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (resumeNotifier.isTruncated &&
+                    resumeNotifier.totalFound > candidates.length) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Showing ${candidates.length} of ${resumeNotifier.totalFound}',
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
             const SizedBox(height: 8),
             ...candidates.map((candidate) {
+              final blocked = candidate.expired || candidate.exhausted;
               return Container(
                 margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.all(16),
@@ -1714,10 +1732,14 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Semantics(
-                          label: candidate.expired ? 'Expired' : 'Interrupted',
+                          label: candidate.expired
+                              ? 'Expired'
+                              : (candidate.exhausted
+                                  ? 'Attempts exhausted'
+                                  : 'Interrupted'),
                           child: Icon(
                             Icons.warning_amber_rounded,
-                            color: candidate.expired
+                            color: blocked
                                 ? colorScheme.error
                                 : colorScheme.secondary,
                             size: 24,
@@ -1748,7 +1770,7 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                         ),
                       ],
                     ),
-                    if (candidate.expired) ...[
+                    if (candidate.expired || candidate.exhausted) ...[
                       const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -1767,7 +1789,9 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                         child: Row(
                           children: [
                             Semantics(
-                              label: 'Expired',
+                              label: candidate.expired
+                                  ? 'Expired'
+                                  : 'Attempts exhausted',
                               child: Icon(
                                 Icons.timer_off_outlined,
                                 color: colorScheme.error,
@@ -1777,7 +1801,9 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Stream URLs may have expired.',
+                                candidate.expired
+                                    ? 'Stream URLs may have expired.'
+                                    : 'Resume failed ${candidate.attempts} times. Retry fresh or dismiss.',
                                 style: textTheme.labelSmall?.copyWith(
                                   color: colorScheme.onErrorContainer,
                                   fontWeight: FontWeight.w500,
@@ -1809,7 +1835,8 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                         ),
                         const SizedBox(width: 8),
                         if (candidate.likelyUrl != null &&
-                            !candidate.expired) ...[
+                            !candidate.expired &&
+                            !candidate.exhausted) ...[
                           ElevatedButton(
                             onPressed: () async {
                               AppLogger.info(

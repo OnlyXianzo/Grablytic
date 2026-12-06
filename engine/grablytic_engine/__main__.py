@@ -539,6 +539,7 @@ def _h_resume_scan(params):
         limit=params.get("limit", 50),
         recursive=params.get("recursive", True),
         max_attempts=params.get("max_attempts", 3),
+        max_depth=params.get("max_depth", 4),
     )
 
 

@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import json
 import threading
@@ -22,12 +23,26 @@ def _strip_part_suffix(path: str) -> str:
 _attempts_lock = threading.Lock()
 _ATTEMPTS_FILENAME = "resume_attempts.json"
 _DEFAULT_MAX_ATTEMPTS = 3
+_DEFAULT_MAX_DEPTH = 4
+_MAX_ALLOWED_DEPTH = 10
 _DEFAULT_RESUME_LIMIT = 50
 _MAX_RESUME_LIMIT = 500
 _MAX_SCAN_FILES = 2000
+_FRAG_PART_RE = re.compile(r"\.part-Frag\d+(?:\.part)?$")
 # Largest .info.json sidecar the scan will parse. Playlist payloads run
 # to several MB; the scan only needs the URL fields.
 _MAX_INFOJSON_BYTES = 2 * 1024 * 1024
+
+
+def _is_resumable_part_file(name: str) -> bool:
+    """True for yt-dlp partial files (.part), excluding per-fragment temp chunks.
+
+    Note on aria2c: yt-dlp's Aria2cFD passes `<file>.part` as `--out`, so
+    aria2c creates `<file>.part` alongside `<file>.part.aria2`. A standalone
+    `.aria2` file without its `.part` payload holds zero media bytes and is
+    not resumable.
+    """
+    return name.endswith(".part") and not _FRAG_PART_RE.search(name)
 
 
 def _attempts_path(cache_dir: str) -> str:
@@ -138,21 +153,26 @@ def report_resume_attempt(cache_dir: str, filepath: str, success) -> dict:
         return {"success": False, "error_message": str(exc)[:200]}
 
 
-def _iter_part_files(cache_dir: str, recursive: bool, max_files: int | None = None):
+def _iter_part_files(
+    cache_dir: str,
+    recursive: bool,
+    max_files: int | None = None,
+    max_depth: int = _DEFAULT_MAX_DEPTH,
+):
     """Yield .part file paths (top level, or walk bounded by depth and max files)."""
     cap = max_files if max_files is not None else _MAX_SCAN_FILES
     yielded = 0
     total_inspected = 0
     max_inspected = 5000
 
-    if not recursive:
+    if not recursive or max_depth <= 0:
         try:
             entries = os.listdir(cache_dir)
         except OSError:
             return
         for entry in entries:
             total_inspected += 1
-            if entry.endswith(".part"):
+            if _is_resumable_part_file(entry):
                 yield os.path.join(cache_dir, entry)
                 yielded += 1
                 if yielded >= cap:
@@ -164,11 +184,11 @@ def _iter_part_files(cache_dir: str, recursive: bool, max_files: int | None = No
     base_depth = cache_dir.rstrip(os.sep).count(os.sep)
     for root, _dirs, files in os.walk(cache_dir, followlinks=False):
         current_depth = root.rstrip(os.sep).count(os.sep) - base_depth
-        if current_depth >= 2:
+        if current_depth >= max_depth:
             _dirs.clear()
         for name in files:
             total_inspected += 1
-            if name.endswith(".part"):
+            if _is_resumable_part_file(name):
                 yield os.path.join(root, name)
                 yielded += 1
                 if yielded >= cap:
@@ -183,16 +203,19 @@ def scan_resume_candidates(
     recursive: bool = True,
     max_attempts: int = _DEFAULT_MAX_ATTEMPTS,
     max_files: int | None = None,
+    max_depth: int = _DEFAULT_MAX_DEPTH,
 ) -> dict:
     """Scan for interrupted (.part) downloads.
 
-    Contract (Dart home_screen renders `expired` rows distinctly and only
-    offers resume for fresh ones with a URL): expired entries are FLAGGED,
-    never dropped. Freshest-first, capped at `limit` with `total`/`truncated`
-    so the UI can say "showing 50 of 132". Each candidate also carries its
-    strike `attempts` and `exhausted` (>= max_attempts failed resume tries,
-    recorded via report_resume_attempt). Additive keys only — older Dart
-    builds ignore the extras.
+    Contract (Dart home_screen renders `expired` and `exhausted` rows
+    distinctly and only offers resume for fresh, non-exhausted ones with a
+    URL): expired entries are FLAGGED, never dropped. Freshest-first, capped
+    at `limit` with `total`/`truncated` so the UI can say "showing 50 of 132".
+    Walks up to `max_depth` subfolder levels (default 4, matching the Dart
+    evidence probe). Each candidate also carries its strike `attempts`,
+    `exhausted` (>= max_attempts failed resume tries via
+    report_resume_attempt), and `has_aria2_control` (sibling `.part.aria2`).
+    Additive keys only — older Dart builds ignore the extras.
     """
     candidates = []
     now = time.time()
@@ -211,6 +234,11 @@ def scan_resume_candidates(
     except (TypeError, ValueError):
         max_attempts = _DEFAULT_MAX_ATTEMPTS
     max_attempts = max(1, max_attempts)
+    try:
+        max_depth = int(max_depth)
+    except (TypeError, ValueError):
+        max_depth = _DEFAULT_MAX_DEPTH
+    max_depth = max(0, min(max_depth, _MAX_ALLOWED_DEPTH))
     if not isinstance(recursive, bool):
         recursive = True
 
@@ -220,7 +248,7 @@ def scan_resume_candidates(
     # Resolved at call time (not as a default argument) so the module
     # constant stays overridable in tests and by callers.
     file_cap = max_files if max_files is not None else _MAX_SCAN_FILES
-    for filepath in _iter_part_files(cache_dir, recursive, file_cap):
+    for filepath in _iter_part_files(cache_dir, recursive, file_cap, max_depth):
         entry = os.path.basename(filepath)
         try:
             stat = os.stat(filepath)
@@ -237,8 +265,6 @@ def scan_resume_candidates(
             info_path = base + ".info.json"
         if not os.path.exists(info_path):
             # Split stream tag e.g. <title>.f137.mp4 -> <title>.info.json
-            import re
-
             base_no_fmt = re.sub(r"\.f[a-zA-Z0-9_-]+(?=\.[^.]+$|$)", "", clean_stem)
             info_path = base_no_fmt + ".info.json"
             if not os.path.exists(info_path):
@@ -282,6 +308,7 @@ def scan_resume_candidates(
                 "expired": age > max_age,
                 "attempts": attempts,
                 "exhausted": attempts >= max_attempts,
+                "has_aria2_control": os.path.exists(filepath + ".aria2"),
             }
         )
 

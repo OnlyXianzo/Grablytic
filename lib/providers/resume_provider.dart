@@ -32,6 +32,9 @@ class ResumeCandidate {
   final int ageSeconds;
   final String? likelyUrl;
   final bool expired;
+  final int attempts;
+  final bool exhausted;
+  final bool hasAria2Control;
 
   ResumeCandidate({
     required this.filename,
@@ -40,6 +43,9 @@ class ResumeCandidate {
     required this.ageSeconds,
     this.likelyUrl,
     required this.expired,
+    this.attempts = 0,
+    this.exhausted = false,
+    this.hasAria2Control = false,
   });
 
   /// Defensive JSON parser enforcing the trust boundary.
@@ -74,6 +80,13 @@ class ResumeCandidate {
       final ageSeconds = json['age_seconds'];
       final likelyUrl = json['likely_url'];
       final expired = json['expired'];
+      final rawAttempts = json['attempts'];
+      final attempts = rawAttempts is num ? rawAttempts.toInt() : 0;
+      final rawExhausted = json['exhausted'];
+      final exhausted =
+          rawExhausted is bool ? rawExhausted : attempts >= 3;
+      final rawAria2 = json['has_aria2_control'];
+      final hasAria2Control = rawAria2 is bool ? rawAria2 : false;
 
       return ResumeCandidate(
         filename: filename,
@@ -82,6 +95,9 @@ class ResumeCandidate {
         ageSeconds: ageSeconds is num ? ageSeconds.toInt() : 0,
         likelyUrl: likelyUrl is String && likelyUrl.isNotEmpty ? likelyUrl : null,
         expired: expired is bool ? expired : false,
+        attempts: attempts,
+        exhausted: exhausted,
+        hasAria2Control: hasAria2Control,
       );
     } catch (_) {
       return null;
@@ -103,6 +119,14 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
   }) : super(const AsyncValue.loading());
 
   bool _hasScanned = false;
+  int _totalFound = 0;
+  bool _isTruncated = false;
+
+  /// Total candidates reported across scanned roots before the per-scan cap.
+  int get totalFound => _totalFound;
+
+  /// Whether any scanned directory hit the per-scan result limit.
+  bool get isTruncated => _isTruncated;
 
   /// Runs the scan unless one has already run this session.
   ///
@@ -116,7 +140,7 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
     return scan();
   }
 
-  Future<List<String>> _allowedDirectories() async {
+  Future<List<String>> _rawConfiguredDirs() async {
     final dirs = <String>[];
     try {
       if (resolveCacheDir != null) {
@@ -134,7 +158,11 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
           : _ref.read(settingsProvider).downloadPath;
       if (dl != null && dl.isNotEmpty) dirs.add(dl);
     } catch (_) {}
+    return dirs;
+  }
 
+  Future<List<String>> _allowedDirectories() async {
+    final dirs = await _rawConfiguredDirs();
     final canonical = <String>[];
     for (final d in dirs) {
       final norm = p.normalize(p.absolute(d));
@@ -149,28 +177,80 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
     return canonical.toSet().toList();
   }
 
+  Future<List<String>> _scanRoots() async {
+    final dirs = await _rawConfiguredDirs();
+    final seenReal = <String>{};
+    final roots = <String>[];
+    for (final d in dirs) {
+      final norm = p.normalize(p.absolute(d));
+      var real = norm;
+      try {
+        final dirObj = Directory(norm);
+        if (dirObj.existsSync()) {
+          real = p.normalize(dirObj.resolveSymbolicLinksSync());
+        }
+      } on FileSystemException {
+        // Unresolved path falls back to normalized literal for dedup.
+      }
+      if (seenReal.add(real)) {
+        roots.add(norm);
+      }
+    }
+    return roots;
+  }
+
+  String _canonicalCandidatePath(String filepath) {
+    try {
+      final file = File(filepath);
+      if (file.existsSync()) {
+        return p.normalize(file.resolveSymbolicLinksSync());
+      }
+      final parent = file.parent;
+      if (parent.existsSync()) {
+        return p.join(
+          p.normalize(parent.resolveSymbolicLinksSync()),
+          p.basename(filepath),
+        );
+      }
+    } on FileSystemException {
+      // Fall through to normalized path when filesystem resolution is unavailable.
+    }
+    return p.normalize(filepath);
+  }
+
   Future<void> scan() async {
     _hasScanned = true;
+    _totalFound = 0;
+    _isTruncated = false;
     state = const AsyncValue.loading();
     try {
       final allowedDirs = await _allowedDirectories();
+      final scanRoots = await _scanRoots();
       final engine = _ref.read(engineProvider);
       final List<ResumeCandidate> candidatesList = [];
       final Set<String> seenPaths = {};
+      var totalReported = 0;
+      var anyTruncated = false;
 
-      for (final dir in allowedDirs) {
+      for (final dir in scanRoots) {
         if (dir.isEmpty) continue;
         try {
           final result = await engine.scanResumeCandidates(cacheDir: dir);
           if (result['success'] == true) {
             final rawList = result['candidates'] as List? ?? [];
+            final rawTotal = result['total'];
+            totalReported += rawTotal is num ? rawTotal.toInt() : rawList.length;
+            if (result['truncated'] == true) {
+              anyTruncated = true;
+            }
             for (final item in rawList) {
               if (item is! Map) continue;
               final candidate = ResumeCandidate.fromJson(
                 Map<String, dynamic>.from(item),
                 allowedDirs: allowedDirs,
               );
-              if (candidate != null && seenPaths.add(candidate.filepath)) {
+              if (candidate != null &&
+                  seenPaths.add(_canonicalCandidatePath(candidate.filepath))) {
                 candidatesList.add(candidate);
               }
             }
@@ -190,21 +270,60 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
           if (d.status == 'downloading' ||
               d.status == 'pending' ||
               d.status == 'cancelling') {
-            final p = d.filePath;
-            if (p != null && p.isNotEmpty) {
-              activePaths.add(p);
-              activePaths.add('$p.part');
+            final fp = d.filePath;
+            if (fp != null && fp.isNotEmpty) {
+              activePaths.add(_canonicalCandidatePath(fp));
+              activePaths.add(_canonicalCandidatePath('$fp.part'));
             }
           }
         }
-        candidatesList.removeWhere((c) =>
-            activePaths.contains(c.filepath) ||
-            activePaths.contains(stripPartSuffix(c.filepath)));
+        final beforeFilter = candidatesList.length;
+        candidatesList.removeWhere((c) {
+          final canonical = _canonicalCandidatePath(c.filepath);
+          final canonicalBase = _canonicalCandidatePath(stripPartSuffix(c.filepath));
+          return activePaths.contains(canonical) ||
+              activePaths.contains(canonicalBase);
+        });
+        final filteredOut = beforeFilter - candidatesList.length;
+        if (totalReported >= filteredOut) {
+          totalReported -= filteredOut;
+        }
       } catch (_) {}
 
+      _totalFound = totalReported > candidatesList.length
+          ? totalReported
+          : candidatesList.length;
+      _isTruncated = anyTruncated || _totalFound > candidatesList.length;
       state = AsyncValue.data(candidatesList);
     } catch (e, stack) {
       state = AsyncValue.error(e, stack);
+    }
+  }
+
+  Future<void> _deleteIfContained(
+    String rawPath,
+    List<String> allowedDirs, {
+    String label = 'file',
+  }) async {
+    final safePath = sanitizeEngineFilePath(rawPath);
+    if (safePath == null || !_isPathInAllowedDirs(safePath, allowedDirs)) {
+      AppLogger.warn('$label outside allowed dirs: $rawPath', tag: 'resume');
+      return;
+    }
+    final target = File(safePath);
+    if (!await target.exists()) return;
+    try {
+      final realPath = await target.resolveSymbolicLinks();
+      if (_isPathInAllowedDirs(realPath, allowedDirs)) {
+        await target.delete();
+      } else {
+        AppLogger.warn(
+          '$label realpath outside allowed dirs: $realPath',
+          tag: 'resume',
+        );
+      }
+    } on FileSystemException {
+      // Best-effort cleanup; ignore transient filesystem errors.
     }
   }
 
@@ -221,49 +340,16 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
       return;
     }
 
-    // 1. Delete .part file (with symlink realpath gate)
-    final file = File(cleanPath);
-    if (await file.exists()) {
-      try {
-        final realPath = await file.resolveSymbolicLinks();
-        if (_isPathInAllowedDirs(realPath, allowedDirs)) {
-          await file.delete();
-        } else {
-          AppLogger.warn('Delete refused: realpath outside allowed dirs: $realPath', tag: 'resume');
-        }
-      } catch (_) {}
-    }
-
-    // 2. Delete .info.json sidecar
     final base = stripPartSuffix(cleanPath);
-    final sidecarPath = sanitizeEngineFilePath('$base.info.json');
-    if (sidecarPath != null && _isPathInAllowedDirs(sidecarPath, allowedDirs)) {
-      final infoFile = File(sidecarPath);
-      if (await infoFile.exists()) {
-        try {
-          final realSidecar = await infoFile.resolveSymbolicLinks();
-          if (_isPathInAllowedDirs(realSidecar, allowedDirs)) {
-            await infoFile.delete();
-          } else {
-            AppLogger.warn('Sidecar realpath outside allowed dirs: $realSidecar', tag: 'resume');
-          }
-        } catch (_) {}
-      }
-    }
-
-    // 3. Delete .part.ytdl state file if present
-    final ytdlPath = sanitizeEngineFilePath('${candidate.filepath}.ytdl');
-    if (ytdlPath != null && _isPathInAllowedDirs(ytdlPath, allowedDirs)) {
-      final ytdlFile = File(ytdlPath);
-      if (await ytdlFile.exists()) {
-        try {
-          final realYtdl = await ytdlFile.resolveSymbolicLinks();
-          if (_isPathInAllowedDirs(realYtdl, allowedDirs)) {
-            await ytdlFile.delete();
-          }
-        } catch (_) {}
-      }
-    }
+    // 1. Delete .part payload
+    await _deleteIfContained(cleanPath, allowedDirs, label: 'Delete');
+    // 2. Delete .info.json sidecar
+    await _deleteIfContained('$base.info.json', allowedDirs, label: 'Sidecar');
+    // 3. Delete aria2c control file (<file>.part.aria2) if present
+    await _deleteIfContained('$cleanPath.aria2', allowedDirs, label: 'Aria2 control');
+    // 4. Delete yt-dlp fragment state (<file>.ytdl) and legacy <file>.part.ytdl
+    await _deleteIfContained('$base.ytdl', allowedDirs, label: 'Ytdl state');
+    await _deleteIfContained('${candidate.filepath}.ytdl', allowedDirs, label: 'Legacy ytdl state');
   }
 
   Future<void> dismiss(ResumeCandidate candidate) async {
@@ -272,7 +358,10 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
       await _deleteCandidateFiles(candidate);
     } catch (_) {}
 
-    state = AsyncValue.data(currentList.where((c) => c.filepath != candidate.filepath).toList());
+    final next = currentList.where((c) => c.filepath != candidate.filepath).toList();
+    if (_totalFound > next.length) _totalFound--;
+    _isTruncated = _totalFound > next.length;
+    state = AsyncValue.data(next);
   }
 
   Future<void> deleteFileOnly(ResumeCandidate candidate) async {
@@ -280,21 +369,27 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
       await _deleteCandidateFiles(candidate);
     } catch (_) {}
     final currentList = state.value ?? [];
-    state = AsyncValue.data(currentList.where((c) => c.filepath != candidate.filepath).toList());
+    final next = currentList.where((c) => c.filepath != candidate.filepath).toList();
+    if (_totalFound > next.length) _totalFound--;
+    _isTruncated = _totalFound > next.length;
+    state = AsyncValue.data(next);
   }
 
   void removeCandidateFromList(ResumeCandidate candidate) {
     final currentList = state.value ?? [];
-    state = AsyncValue.data(currentList.where((c) => c.filepath != candidate.filepath).toList());
+    final next = currentList.where((c) => c.filepath != candidate.filepath).toList();
+    if (_totalFound > next.length) _totalFound--;
+    _isTruncated = _totalFound > next.length;
+    state = AsyncValue.data(next);
   }
 
   /// Claim a resume candidate for restart.
   ///
   /// Returns the [ResumeCandidate.likelyUrl] to re-open in the format flow
   /// and drops the candidate from the list, or null when there is nothing
-  /// resumable (missing URL or expired stream URLs). Keeping the
-  /// engine restart in the format flow preserves yt-dlp `continuedl`
-  /// resume-by-filename without inventing Range logic here.
+  /// resumable (missing URL, expired stream URLs, or exhausted attempts).
+  /// Keeping the engine restart in the format flow preserves yt-dlp
+  /// `continuedl` resume-by-filename without inventing Range logic here.
   ///
   /// Stashes url -> filepath so [reportAttempt] can count terminal outcomes;
   /// the stash is one-shot per resume tap.
@@ -302,7 +397,12 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
 
   Future<String?> resumeDownload(ResumeCandidate candidate) async {
     final url = candidate.likelyUrl;
-    if (url == null || url.isEmpty || candidate.expired) return null;
+    if (url == null ||
+        url.isEmpty ||
+        candidate.expired ||
+        candidate.exhausted) {
+      return null;
+    }
     _resumeOrigins[url] = candidate.filepath;
     removeCandidateFromList(candidate);
     return url;
