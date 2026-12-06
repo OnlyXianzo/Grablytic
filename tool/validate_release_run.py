@@ -68,7 +68,7 @@ def expected_release_payloads(version: str) -> tuple[str, ...]:
 
 
 def expected_signed_release_files(version: str) -> tuple[str, ...]:
-    """Return all 32 files expected on a verified release (15 payloads + SHA256SUMS + 16 .sigstore.json)."""
+    """Return all 32 filenames expected on a signed release."""
     base = (*expected_release_payloads(version), "SHA256SUMS")
     return (*base, *(f"{name}.sigstore.json" for name in base))
 
@@ -83,11 +83,8 @@ def validate_tag_name(tag_name: str) -> str:
     if BAD_TAG_CHARS_RE.search(tag):
         raise ValueError(f"Tag name contains forbidden characters: {tag_name!r}")
     if (
-        tag.startswith("-")
-        or tag.startswith("/")
-        or tag.endswith("/")
-        or tag.endswith(".")
-        or tag.endswith(".lock")
+        tag.startswith(("-", "/"))
+        or tag.endswith(("/", ".", ".lock"))
         or ".." in tag
         or "@{" in tag
         or "//" in tag
@@ -104,8 +101,8 @@ def resolve_remote_tag_sha(ls_remote_output: str, tag_name: str) -> str | None:
     direct_sha: str | None = None
     peeled_sha: str | None = None
 
-    for line in ls_remote_output.splitlines():
-        line = line.strip()
+    for raw_line in ls_remote_output.splitlines():
+        line = raw_line.strip()
         if not line:
             continue
         parts = line.split()
@@ -166,19 +163,21 @@ def validate_workflow_run(
     repo_name = (run.get("repository") or {}).get("full_name")
     if repo_name != expected_repo:
         raise ValueError(
-            f"Run {run_id} belongs to repository {repo_name!r}, expected {expected_repo!r}."
+            f"Run {run_id} belongs to {repo_name!r}, expected {expected_repo!r}."
         )
 
     head_repo = (run.get("head_repository") or {}).get("full_name")
     if head_repo != expected_repo:
         raise ValueError(
-            f"Run {run_id} head_repository is {head_repo!r}, expected {expected_repo!r}."
+            f"Run {run_id} head_repository is {head_repo!r}, "
+            f"expected {expected_repo!r}."
         )
 
     workflow_id = run.get("workflow_id")
     if workflow_id != expected_workflow_id:
         raise ValueError(
-            f"Run {run_id} workflow_id is {workflow_id!r}, expected {expected_workflow_id!r}."
+            f"Run {run_id} workflow_id is {workflow_id!r}, "
+            f"expected {expected_workflow_id!r}."
         )
 
     run_path = run.get("path") or ""
@@ -275,7 +274,8 @@ def validate_run_artifacts(
         digest = (artifact.get("digest") or "").lower()
         if not DIGEST_RE.fullmatch(digest):
             raise ValueError(
-                f"Artifact {name!r} lacks a valid sha256 digest: {artifact.get('digest')!r}"
+                f"Artifact {name!r} lacks a valid sha256 digest: "
+                f"{artifact.get('digest')!r}"
             )
         by_name[name] = artifact
 
@@ -373,7 +373,7 @@ def validate_release_payloads(staged_dir: Path, version: str) -> list[Path]:
 
 
 def validate_signed_release_dir(staged_dir: Path, version: str) -> dict[str, int]:
-    """Verify all 32 signed release files exist, are non-empty, and match expectations."""
+    """Verify all 32 signed release files exist and are non-empty."""
     expected = expected_signed_release_files(version)
     paths = _validate_exact_files(staged_dir, expected, label="signed release files")
     return {p.name: p.stat().st_size for p in paths}
@@ -438,7 +438,8 @@ def classify_existing_releases(
     if len(drafts) > 1:
         ids = [d.get("id") for d in drafts]
         raise ValueError(
-            f"Multiple draft releases exist for {tag} (ids={ids}); clean up duplicates first."
+            f"Multiple draft releases exist for {tag} (ids={ids}); "
+            "clean up duplicates first."
         )
     return drafts[0] if drafts else None
 
@@ -449,12 +450,13 @@ def verify_draft_release_assets(
     tag_name: str,
     expected_sizes: dict[str, int],
 ) -> None:
-    """Confirm a draft release holds the exact verified files and sizes before promotion."""
+    """Confirm a draft release holds exact verified files before promotion."""
     if release_payload.get("draft") is not True:
         raise ValueError(f"Release for {tag_name} is not a draft before promotion.")
     if release_payload.get("tag_name") != tag_name:
+        got_tag = release_payload.get("tag_name")
         raise ValueError(
-            f"Draft release tag mismatch: got {release_payload.get('tag_name')!r}, expected {tag_name!r}"
+            f"Draft release tag mismatch: got {got_tag!r}, expected {tag_name!r}"
         )
 
     assets = release_payload.get("assets")
@@ -750,6 +752,7 @@ def _cmd_publish_draft(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point for release provenance and asset checks."""
     parser = argparse.ArgumentParser(
         description="Validate release tags, workflow runs, and artifact digests."
     )

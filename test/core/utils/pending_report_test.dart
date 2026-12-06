@@ -9,12 +9,13 @@ import 'package:grablytic/core/utils/pending_report.dart';
 /// it behaving under bad conditions — corrupt files, a full queue, a half
 /// finished write.
 void main() {
+  final testNow = DateTime.utc(2026, 10, 21, 12);
   late Directory dir;
   late PendingReportStore store;
 
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('grablytic_reports');
-    store = PendingReportStore(dir);
+    store = PendingReportStore(dir, clock: () => testNow);
   });
 
   tearDown(() async {
@@ -35,7 +36,7 @@ void main() {
       title: 'title',
       summary: 'summary',
       body: body,
-      createdAt: at ?? DateTime(2026, 10, 21, 10),
+      createdAt: at ?? testNow,
       source: source,
     );
   }
@@ -78,7 +79,7 @@ void main() {
     });
 
     test('a repeat after the dedup window is filed again', () async {
-      final old = DateTime.now().subtract(const Duration(days: 30));
+      final old = testNow.subtract(const Duration(days: 30));
       await store.add(report(id: 'r1', fingerprint: 'fp1', at: old));
       await store.add(report(id: 'r2', fingerprint: 'fp1'));
 

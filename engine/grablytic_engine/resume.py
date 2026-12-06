@@ -92,7 +92,7 @@ def _is_strictly_contained(parent: str, child: str) -> bool:
 
 
 def _contained_path(cache_dir: str, filepath: str) -> str | None:
-    """Realpath of filepath if strictly inside cache_dir or allowed engine paths, else None."""
+    """Realpath of filepath if inside cache_dir or allowed paths, else None."""
     try:
         real = os.path.realpath(filepath)
     except OSError:
@@ -153,6 +153,23 @@ def report_resume_attempt(cache_dir: str, filepath: str, success) -> dict:
         return {"success": False, "error_message": str(exc)[:200]}
 
 
+def _iter_top_level_parts(cache_dir: str, cap: int, max_inspected: int):
+    """Yield top-level resumable .part paths bounded by file and inspection caps."""
+    try:
+        entries = os.listdir(cache_dir)
+    except OSError:
+        return
+    yielded = 0
+    for inspected, entry in enumerate(entries, start=1):
+        if _is_resumable_part_file(entry):
+            yield os.path.join(cache_dir, entry)
+            yielded += 1
+            if yielded >= cap:
+                return
+        if inspected >= max_inspected:
+            return
+
+
 def _iter_part_files(
     cache_dir: str,
     recursive: bool,
@@ -161,26 +178,13 @@ def _iter_part_files(
 ):
     """Yield .part file paths (top level, or walk bounded by depth and max files)."""
     cap = max_files if max_files is not None else _MAX_SCAN_FILES
-    yielded = 0
-    total_inspected = 0
     max_inspected = 5000
-
     if not recursive or max_depth <= 0:
-        try:
-            entries = os.listdir(cache_dir)
-        except OSError:
-            return
-        for entry in entries:
-            total_inspected += 1
-            if _is_resumable_part_file(entry):
-                yield os.path.join(cache_dir, entry)
-                yielded += 1
-                if yielded >= cap:
-                    return
-            if total_inspected >= max_inspected:
-                return
+        yield from _iter_top_level_parts(cache_dir, cap, max_inspected)
         return
 
+    yielded = 0
+    total_inspected = 0
     base_depth = cache_dir.rstrip(os.sep).count(os.sep)
     for root, _dirs, files in os.walk(cache_dir, followlinks=False):
         current_depth = root.rstrip(os.sep).count(os.sep) - base_depth
@@ -195,6 +199,82 @@ def _iter_part_files(
                     return
             if total_inspected >= max_inspected:
                 return
+
+
+def _clamp_int(value, default: int, minimum: int, maximum: int | None = None) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = default
+    if maximum is not None:
+        return max(minimum, min(parsed, maximum))
+    return max(minimum, parsed)
+
+
+def _resolve_info_json_path(filepath: str) -> str:
+    clean_stem = _strip_part_suffix(filepath)
+    info_path = clean_stem + ".info.json"
+    if os.path.exists(info_path):
+        return info_path
+    base, _ = os.path.splitext(clean_stem)
+    info_path = base + ".info.json"
+    if os.path.exists(info_path):
+        return info_path
+    # Split stream tag e.g. <title>.f137.mp4 -> <title>.info.json
+    base_no_fmt = re.sub(r"\.f[a-zA-Z0-9_-]+(?=\.[^.]+$|$)", "", clean_stem)
+    info_path = base_no_fmt + ".info.json"
+    if os.path.exists(info_path):
+        return info_path
+    base_dir = os.path.dirname(filepath)
+    base_name = os.path.splitext(os.path.basename(base_no_fmt))[0]
+    return os.path.join(base_dir, base_name + ".info.json")
+
+
+def _read_likely_url(filepath: str) -> str | None:
+    info_path = _resolve_info_json_path(filepath)
+    if not os.path.exists(info_path):
+        return None
+    # Size-cap before reading so large playlist .info.json files cannot OOM/ANR.
+    try:
+        if os.path.getsize(info_path) <= _MAX_INFOJSON_BYTES:
+            with open(info_path, encoding="utf-8") as f:
+                info_data = json.load(f)
+                if isinstance(info_data, dict):
+                    return (
+                        info_data.get("webpage_url")
+                        or info_data.get("original_url")
+                        or info_data.get("url")
+                    )
+    except Exception:
+        pass
+    return None
+
+
+def _build_candidate(
+    filepath: str, now: float, max_age: int, strikes: dict, max_attempts: int
+) -> dict | None:
+    try:
+        stat = os.stat(filepath)
+    except OSError:
+        return None
+    age = now - stat.st_mtime
+    try:
+        real = os.path.realpath(filepath)
+    except OSError:
+        real = filepath
+    rec = strikes.get(real)
+    attempts = rec.get("attempts", 0) if isinstance(rec, dict) else 0
+    return {
+        "filename": os.path.basename(filepath),
+        "filepath": filepath,
+        "size_bytes": stat.st_size,
+        "age_seconds": int(age),
+        "likely_url": _read_likely_url(filepath),
+        "expired": age > max_age,
+        "attempts": attempts,
+        "exhausted": attempts >= max_attempts,
+        "has_aria2_control": os.path.exists(filepath + ".aria2"),
+    }
 
 
 def scan_resume_candidates(
@@ -217,100 +297,26 @@ def scan_resume_candidates(
     report_resume_attempt), and `has_aria2_control` (sibling `.part.aria2`).
     Additive keys only — older Dart builds ignore the extras.
     """
-    candidates = []
-    now = time.time()
-    max_age = 86400  # 24h
-
     if not os.path.isdir(cache_dir):
         return {"success": True, "candidates": [], "total": 0, "truncated": False}
 
-    try:
-        limit = int(limit)
-    except (TypeError, ValueError):
-        limit = _DEFAULT_RESUME_LIMIT
-    limit = max(1, min(limit, _MAX_RESUME_LIMIT))
-    try:
-        max_attempts = int(max_attempts)
-    except (TypeError, ValueError):
-        max_attempts = _DEFAULT_MAX_ATTEMPTS
-    max_attempts = max(1, max_attempts)
-    try:
-        max_depth = int(max_depth)
-    except (TypeError, ValueError):
-        max_depth = _DEFAULT_MAX_DEPTH
-    max_depth = max(0, min(max_depth, _MAX_ALLOWED_DEPTH))
+    limit = _clamp_int(limit, _DEFAULT_RESUME_LIMIT, 1, _MAX_RESUME_LIMIT)
+    max_attempts = _clamp_int(max_attempts, _DEFAULT_MAX_ATTEMPTS, 1)
+    max_depth = _clamp_int(max_depth, _DEFAULT_MAX_DEPTH, 0, _MAX_ALLOWED_DEPTH)
     if not isinstance(recursive, bool):
         recursive = True
 
+    now = time.time()
+    max_age = 86400  # 24h
     with _attempts_lock:
         strikes = _load_attempts(cache_dir)
 
-    # Resolved at call time (not as a default argument) so the module
-    # constant stays overridable in tests and by callers.
     file_cap = max_files if max_files is not None else _MAX_SCAN_FILES
+    candidates = []
     for filepath in _iter_part_files(cache_dir, recursive, file_cap, max_depth):
-        entry = os.path.basename(filepath)
-        try:
-            stat = os.stat(filepath)
-        except OSError:
-            continue
-
-        age = now - stat.st_mtime
-
-        likely_url = None
-        clean_stem = _strip_part_suffix(filepath)
-        info_path = clean_stem + ".info.json"
-        if not os.path.exists(info_path):
-            base, _ = os.path.splitext(clean_stem)
-            info_path = base + ".info.json"
-        if not os.path.exists(info_path):
-            # Split stream tag e.g. <title>.f137.mp4 -> <title>.info.json
-            base_no_fmt = re.sub(r"\.f[a-zA-Z0-9_-]+(?=\.[^.]+$|$)", "", clean_stem)
-            info_path = base_no_fmt + ".info.json"
-            if not os.path.exists(info_path):
-                base_dir = os.path.dirname(filepath)
-                base_name = os.path.splitext(os.path.basename(base_no_fmt))[0]
-                info_path = os.path.join(base_dir, base_name + ".info.json")
-
-        if os.path.exists(info_path):
-            # Size-cap before reading. yt-dlp writes an .info.json for
-            # EVERY playlist entry, and a playlist payload can be several
-            # MB. json.load()ing all of them inside one IPC worker turned
-            # a 50-item partial directory into 50 synchronous multi-MB
-            # parses (OOM / ANR on low-memory Android) and let anyone
-            # drop a crafted sidecar into the cache dir.
-            try:
-                if os.path.getsize(info_path) <= _MAX_INFOJSON_BYTES:
-                    with open(info_path, "r", encoding="utf-8") as f:
-                        info_data = json.load(f)
-                        if isinstance(info_data, dict):
-                            likely_url = (
-                                info_data.get("webpage_url")
-                                or info_data.get("original_url")
-                                or info_data.get("url")
-                            )
-            except Exception:
-                pass
-
-        try:
-            real = os.path.realpath(filepath)
-        except OSError:
-            real = filepath
-        rec = strikes.get(real)
-        attempts = rec.get("attempts", 0) if isinstance(rec, dict) else 0
-        candidates.append(
-            {
-                "filename": entry,
-                "filepath": filepath,
-                "size_bytes": stat.st_size,
-                "age_seconds": int(age),
-                "likely_url": likely_url,
-                "expired": age > max_age,
-                "attempts": attempts,
-                "exhausted": attempts >= max_attempts,
-                "has_aria2_control": os.path.exists(filepath + ".aria2"),
-            }
-        )
+        cand = _build_candidate(filepath, now, max_age, strikes, max_attempts)
+        if cand is not None:
+            candidates.append(cand)
 
     # Freshest first so a cap drops the stalest, never the newest. Expired
     # rows stay in the payload (flagged) while they fit — the UI decides.

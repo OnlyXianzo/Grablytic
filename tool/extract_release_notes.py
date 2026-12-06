@@ -31,7 +31,28 @@ def normalize_version(tag_or_version: str) -> str:
 
 def _section_heading_pattern(version: str) -> re.Pattern[str]:
     escaped = re.escape(version)
-    return re.compile(rf"^##\s+(?:\[)?v?{escaped}(?:\])?(?:\s+(?:[—–-]|\()|\s*$)")
+    return re.compile(
+        rf"^##\s+(?:\[)?v?{escaped}(?:\])?(?:\s+(?:[\u2014\u2013-]|\()|\s*$)"
+    )
+
+
+def _advance_fence(
+    line: str, fence_char: str | None, fence_len: int
+) -> tuple[bool, str | None, int]:
+    """Update code-fence state for one line; return (was_fence_line, char, len)."""
+    fence_match = _FENCE_RE.match(line)
+    if not fence_match:
+        return False, fence_char, fence_len
+    marker = fence_match.group(1)
+    if fence_char is None:
+        return True, marker[0], len(marker)
+    if (
+        marker[0] == fence_char
+        and len(marker) >= fence_len
+        and not line[fence_match.end() :].strip()
+    ):
+        return True, None, 0
+    return True, fence_char, fence_len
 
 
 def extract_release_notes(changelog_text: str, tag_or_version: str) -> str:
@@ -39,35 +60,19 @@ def extract_release_notes(changelog_text: str, tag_or_version: str) -> str:
     version = normalize_version(tag_or_version)
     target_re = _section_heading_pattern(version)
 
-    lines = changelog_text.splitlines()
     collecting = False
     collected: list[str] = []
     fence_char: str | None = None
     fence_len = 0
 
-    for line in lines:
-        fence_match = _FENCE_RE.match(line)
-        if fence_match:
-            marker = fence_match.group(1)
-            if fence_char is None:
-                fence_char = marker[0]
-                fence_len = len(marker)
-            elif marker[0] == fence_char and len(marker) >= fence_len:
-                rest = line[fence_match.end() :].strip()
-                if not rest:
-                    fence_char = None
-                    fence_len = 0
-            if collecting:
-                collected.append(line)
-            continue
-
-        if fence_char is None:
+    for line in changelog_text.splitlines():
+        is_fence, fence_char, fence_len = _advance_fence(line, fence_char, fence_len)
+        if not is_fence and fence_char is None:
             if collecting and _HEADING_END_RE.match(line):
                 break
             if not collecting and target_re.match(line):
                 collecting = True
                 continue
-
         if collecting:
             collected.append(line)
 
@@ -88,8 +93,11 @@ def extract_release_notes(changelog_text: str, tag_or_version: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point to extract curated release notes from a changelog."""
     parser = argparse.ArgumentParser(
-        description="Extract curated release notes for one version from docs/CHANGELOG.md."
+        description=(
+            "Extract curated release notes for one version from docs/CHANGELOG.md."
+        )
     )
     parser.add_argument("version", help="Release tag or version, e.g. v0.0.6 or 0.0.6")
     parser.add_argument(

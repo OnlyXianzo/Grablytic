@@ -331,6 +331,7 @@ def create_issue(
 
 
 def env_specs() -> dict[str, str]:
+    """Collect anonymized Python, OS, and yt-dlp runtime versions."""
     try:
         import yt_dlp  # type: ignore
 
@@ -357,6 +358,7 @@ def build_body(
     context: dict | None = None,
     app_version: str | None = None,
 ) -> str:
+    """Format and redact a structured Markdown body for an automated issue."""
     # EVERY free-text field is redacted HERE, at the single point all
     # payloads pass through. A new caller cannot forget to redact.
     specs = env_specs()
