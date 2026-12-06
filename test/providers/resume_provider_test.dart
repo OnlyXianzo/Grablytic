@@ -105,24 +105,58 @@ void main() {
     test('RED: dismiss deletes sibling info.json when .part appears mid-name',
         () async {
       final dir = await seedMidPartFiles();
-      final n = await _notifierWith([midPart(dir.path)],
-          resolveCacheDir: () async => dir.path);
-      await n.dismiss(midPart(dir.path));
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final mock = MockEngineService();
+      final container = ProviderContainer(overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        engineProvider.overrideWith((ref) => mock),
+        resumeProvider.overrideWith((ref) => ResumeNotifier(
+              ref,
+              resolveCacheDir: () async => dir.path,
+            )),
+      ]);
+      addTearDown(container.dispose);
+      final n = container.read(resumeProvider.notifier);
+      await Future<void>.delayed(Duration.zero);
+      final cand = midPart(dir.path);
+      n.state = AsyncValue.data([cand]);
+      await n.dismiss(cand);
       expect(File('${dir.path}/my.part.video.f137.part').existsSync(), isFalse);
       expect(File('${dir.path}/my.part.video.f137.info.json').existsSync(),
           isFalse);
       expect(n.state.value, isEmpty);
+      expect(mock.reportedAttempts, hasLength(1));
+      expect(mock.reportedAttempts.single['filepath'], cand.filepath);
+      expect(mock.reportedAttempts.single['success'], isTrue);
     });
 
     test('RED: deleteFileOnly deletes sibling info.json when .part appears mid-name',
         () async {
       final dir = await seedMidPartFiles();
-      final n = await _notifierWith([midPart(dir.path)],
-          resolveCacheDir: () async => dir.path);
-      await n.deleteFileOnly(midPart(dir.path));
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final mock = MockEngineService();
+      final container = ProviderContainer(overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        engineProvider.overrideWith((ref) => mock),
+        resumeProvider.overrideWith((ref) => ResumeNotifier(
+              ref,
+              resolveCacheDir: () async => dir.path,
+            )),
+      ]);
+      addTearDown(container.dispose);
+      final n = container.read(resumeProvider.notifier);
+      await Future<void>.delayed(Duration.zero);
+      final cand = midPart(dir.path);
+      n.state = AsyncValue.data([cand]);
+      await n.deleteFileOnly(cand);
       expect(File('${dir.path}/my.part.video.f137.part').existsSync(), isFalse);
       expect(File('${dir.path}/my.part.video.f137.info.json').existsSync(),
           isFalse);
+      expect(mock.reportedAttempts, hasLength(1));
+      expect(mock.reportedAttempts.single['filepath'], cand.filepath);
+      expect(mock.reportedAttempts.single['success'], isTrue);
     });
 
     test('dismiss removes companion .part.aria2 and <base>.ytdl sidecars',

@@ -1690,11 +1690,13 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
             const SizedBox(height: 24),
             Row(
               children: [
-                Text(
-                  'Interrupted downloads',
-                  style: textTheme.titleSmall?.copyWith(
-                    color: colorScheme.onSurface,
-                    fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Text(
+                    'Interrupted downloads',
+                    style: textTheme.titleSmall?.copyWith(
+                      color: colorScheme.onSurface,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 if (resumeNotifier.isTruncated &&

@@ -33,8 +33,8 @@ class _Budget {
 ///
 /// This is the evidence the home screen uses to decide whether an interrupted
 /// download is worth starting the Python engine for. Bounded on both axes
-/// ([maxDepth] 4 and [maxEntries] 2000 per root, matching `resume.py`), with
-/// symlinks not followed.
+/// ([maxDepth] 4 and [maxEntries] 2000 per root), with symlinks not followed
+/// (`resume.py` scans depth 4 with a 5,000-file and 2,000-`.part` cap per root).
 Future<bool> hasPartialDlFiles(
   Iterable<String> roots, {
   int maxDepth = 4,

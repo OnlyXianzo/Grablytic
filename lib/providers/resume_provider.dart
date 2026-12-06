@@ -161,8 +161,8 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
     return dirs;
   }
 
-  Future<List<String>> _allowedDirectories() async {
-    final dirs = await _rawConfiguredDirs();
+  Future<List<String>> _allowedDirectories([List<String>? configuredDirs]) async {
+    final dirs = configuredDirs ?? await _rawConfiguredDirs();
     final canonical = <String>[];
     for (final d in dirs) {
       final norm = p.normalize(p.absolute(d));
@@ -177,8 +177,7 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
     return canonical.toSet().toList();
   }
 
-  Future<List<String>> _scanRoots() async {
-    final dirs = await _rawConfiguredDirs();
+  List<String> _scanRootsFromConfigured(List<String> dirs) {
     final seenReal = <String>{};
     final roots = <String>[];
     for (final d in dirs) {
@@ -224,12 +223,14 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
     _isTruncated = false;
     state = const AsyncValue.loading();
     try {
-      final allowedDirs = await _allowedDirectories();
-      final scanRoots = await _scanRoots();
+      final configuredDirs = await _rawConfiguredDirs();
+      final allowedDirs = await _allowedDirectories(configuredDirs);
+      final scanRoots = _scanRootsFromConfigured(configuredDirs);
       final engine = _ref.read(engineProvider);
       final List<ResumeCandidate> candidatesList = [];
       final Set<String> seenPaths = {};
       var totalReported = 0;
+      var preDedupEligibleCount = 0;
       var anyTruncated = false;
 
       for (final dir in scanRoots) {
@@ -249,15 +250,23 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
                 Map<String, dynamic>.from(item),
                 allowedDirs: allowedDirs,
               );
-              if (candidate != null &&
-                  seenPaths.add(_canonicalCandidatePath(candidate.filepath))) {
-                candidatesList.add(candidate);
+              if (candidate != null) {
+                preDedupEligibleCount++;
+                if (seenPaths.add(_canonicalCandidatePath(candidate.filepath))) {
+                  candidatesList.add(candidate);
+                }
               }
             }
           }
         } catch (e) {
           AppLogger.warn('Scan skipped for $dir: $e', tag: 'resume');
         }
+      }
+
+      final duplicateCount = preDedupEligibleCount - candidatesList.length;
+      if (duplicateCount > 0) {
+        totalReported =
+            totalReported > duplicateCount ? totalReported - duplicateCount : 0;
       }
 
       // Filter out candidates matching active in-progress or pending downloads
@@ -350,35 +359,49 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
     // 4. Delete yt-dlp fragment state (<file>.ytdl) and legacy <file>.part.ytdl
     await _deleteIfContained('$base.ytdl', allowedDirs, label: 'Ytdl state');
     await _deleteIfContained('${candidate.filepath}.ytdl', allowedDirs, label: 'Legacy ytdl state');
+    // 5. Clear strike count for this discarded path so a new download at the
+    // same path does not inherit stale exhaustion.
+    String? strikeDir;
+    for (final d in allowedDirs) {
+      if (isPathWithinDir(cleanPath, d)) {
+        strikeDir = d;
+        break;
+      }
+    }
+    strikeDir ??= resolveCacheDir != null
+        ? await resolveCacheDir!()
+        : (await getTemporaryDirectory()).path;
+    await _ref.read(engineProvider).reportResumeAttempt(
+          cacheDir: strikeDir,
+          filepath: cleanPath,
+          success: true,
+        );
   }
 
   Future<void> dismiss(ResumeCandidate candidate) async {
-    final currentList = state.value ?? [];
     try {
       await _deleteCandidateFiles(candidate);
     } catch (_) {}
-
-    final next = currentList.where((c) => c.filepath != candidate.filepath).toList();
-    if (_totalFound > next.length) _totalFound--;
-    _isTruncated = _totalFound > next.length;
-    state = AsyncValue.data(next);
+    removeCandidateFromList(candidate);
   }
 
   Future<void> deleteFileOnly(ResumeCandidate candidate) async {
     try {
       await _deleteCandidateFiles(candidate);
     } catch (_) {}
-    final currentList = state.value ?? [];
-    final next = currentList.where((c) => c.filepath != candidate.filepath).toList();
-    if (_totalFound > next.length) _totalFound--;
-    _isTruncated = _totalFound > next.length;
-    state = AsyncValue.data(next);
+    removeCandidateFromList(candidate);
   }
 
   void removeCandidateFromList(ResumeCandidate candidate) {
     final currentList = state.value ?? [];
     final next = currentList.where((c) => c.filepath != candidate.filepath).toList();
-    if (_totalFound > next.length) _totalFound--;
+    final removed = currentList.length - next.length;
+    if (removed > 0) {
+      _totalFound = _totalFound >= removed ? _totalFound - removed : 0;
+    }
+    if (_totalFound < next.length) {
+      _totalFound = next.length;
+    }
     _isTruncated = _totalFound > next.length;
     state = AsyncValue.data(next);
   }

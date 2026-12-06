@@ -213,7 +213,8 @@ class TestScanResumeCandidates:
             r = resume_mod.report_resume_attempt(tmpdir, "/etc/passwd", False)
             assert r["success"] is False
 
-    def test_depth_four_scan_matches_evidence_probe_and_stops_at_five(self):
+    @staticmethod
+    def test_depth_four_scan_matches_evidence_probe_and_stops_at_five():
         with tempfile.TemporaryDirectory() as tmpdir:
             depth4 = os.path.join(tmpdir, "d0", "d1", "d2", "d3")
             depth5 = os.path.join(depth4, "d4")
@@ -225,9 +226,8 @@ class TestScanResumeCandidates:
             assert names == {"depth4.part"}
             assert result["total"] == 1
 
-    def test_ignores_standalone_aria2_and_fragment_chunks_while_flagging_companion_aria2(
-        self,
-    ):
+    @staticmethod
+    def test_ignores_standalone_aria2_and_fragment_chunks_while_flagging_companion_aria2():
         with tempfile.TemporaryDirectory() as tmpdir:
             open(os.path.join(tmpdir, "standalone.mp4.aria2"), "w").close()
             open(os.path.join(tmpdir, "clip.mp4.part-Frag3.part"), "w").close()
@@ -239,6 +239,15 @@ class TestScanResumeCandidates:
             cand = result["candidates"][0]
             assert cand["filename"] == "real.mp4.part"
             assert cand["has_aria2_control"] is True
+
+    @staticmethod
+    def test_depth_zero_ignores_directory_named_dot_part():
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os.makedirs(os.path.join(tmpdir, "archive.part"))
+            open(os.path.join(tmpdir, "real.mp4.part"), "w").close()
+            result = scan_resume_candidates(tmpdir, max_depth=0)
+            assert result["total"] == 1
+            assert result["candidates"][0]["filename"] == "real.mp4.part"
 
 
 class TestSiteProfiles:

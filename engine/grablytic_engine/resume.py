@@ -165,8 +165,9 @@ def _iter_top_level_parts(cache_dir: str, cap: int, max_inspected: int):
         return
     yielded = 0
     for inspected, entry in enumerate(entries, start=1):
-        if _is_resumable_part_file(entry):
-            yield os.path.join(cache_dir, entry)
+        full_path = os.path.join(cache_dir, entry)
+        if _is_resumable_part_file(entry) and os.path.isfile(full_path):
+            yield full_path
             yielded += 1
             if yielded >= cap:
                 return
