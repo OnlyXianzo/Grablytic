@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Extract curated release notes for one version from docs/CHANGELOG.md.
+
+Fails closed when the requested version section is missing, empty, or exceeds
+GitHub's release body limit (125,000 characters), so release workflows never
+fall back to auto-generated commit lists.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+MAX_RELEASE_BODY_CHARS = 125_000
+_FENCE_RE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+_VERSION_RE = re.compile(r"^v?([0-9A-Za-z._+-]+)$")
+_HEADING_END_RE = re.compile(r"^#{1,2}\s+")
+
+
+def normalize_version(tag_or_version: str) -> str:
+    """Strip a single leading 'v' and validate the version string."""
+    raw = tag_or_version.strip()
+    if raw.lower().startswith("v"):
+        raw = raw[1:]
+    if not raw or not _VERSION_RE.fullmatch(raw):
+        raise ValueError(f"Invalid release version or tag: {tag_or_version!r}")
+    return raw
+
+
+def _section_heading_pattern(version: str) -> re.Pattern[str]:
+    escaped = re.escape(version)
+    return re.compile(
+        rf"^##\s+(?:\[)?v?{escaped}(?:\])?(?:\s+(?:[—–-]|\()|\s*$)"
+    )
+
+
+def extract_release_notes(changelog_text: str, tag_or_version: str) -> str:
+    """Return the curated markdown body for one version section."""
+    version = normalize_version(tag_or_version)
+    target_re = _section_heading_pattern(version)
+
+    lines = changelog_text.splitlines()
+    collecting = False
+    collected: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+
+    for line in lines:
+        fence_match = _FENCE_RE.match(line)
+        if fence_match:
+            marker = fence_match.group(1)
+            if fence_char is None:
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len:
+                rest = line[fence_match.end() :].strip()
+                if not rest:
+                    fence_char = None
+                    fence_len = 0
+            if collecting:
+                collected.append(line)
+            continue
+
+        if fence_char is None:
+            if collecting and _HEADING_END_RE.match(line):
+                break
+            if not collecting and target_re.match(line):
+                collecting = True
+                continue
+
+        if collecting:
+            collected.append(line)
+
+    if not collecting:
+        raise ValueError(
+            f"No curated changelog section found for v{version} in docs/CHANGELOG.md."
+        )
+
+    body = "\n".join(collected).strip()
+    if not body:
+        raise ValueError(f"Changelog section for v{version} is empty.")
+    if len(body) > MAX_RELEASE_BODY_CHARS:
+        raise ValueError(
+            f"Changelog section for v{version} exceeds {MAX_RELEASE_BODY_CHARS} chars "
+            f"(got {len(body)})."
+        )
+    return body + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Extract curated release notes for one version from docs/CHANGELOG.md."
+    )
+    parser.add_argument("version", help="Release tag or version, e.g. v0.0.6 or 0.0.6")
+    parser.add_argument(
+        "--changelog",
+        default="docs/CHANGELOG.md",
+        help="Path to changelog markdown file (default: docs/CHANGELOG.md)",
+    )
+    parser.add_argument(
+        "--output",
+        default="",
+        help="Optional file path to write extracted markdown (default: stdout)",
+    )
+    args = parser.parse_args(argv)
+
+    changelog_path = Path(args.changelog)
+    if not changelog_path.is_file():
+        print(f"ERROR: Changelog file not found: {changelog_path}", file=sys.stderr)
+        return 1
+
+    try:
+        notes = extract_release_notes(
+            changelog_path.read_text(encoding="utf-8"),
+            args.version,
+        )
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    if args.output:
+        Path(args.output).write_text(notes, encoding="utf-8")
+    else:
+        sys.stdout.write(notes)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -7,9 +7,11 @@ on:
         description: 'Build-and-Release run ID to publish. Leave empty to auto-resolve the latest successful build of the tag commit.'
         required: false
         default: ''
+        type: string
       tag_name:
-        description: 'Release tag name (must already exist as a git tag, e.g. v0.0.4)'
+        description: 'Release tag name (must already exist as a git tag, e.g. v0.0.7)'
         required: true
+        type: string
 
 permissions:
   contents: write
@@ -19,7 +21,7 @@ permissions:
 
 jobs:
   publish:
-    name: Upload Artifacts to Release
+    name: Verify & Publish Release Assets
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -28,111 +30,132 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
-      # Single-dispatch fix: an explicit run_id is still honored (pin an
-      # exact build), but the default path resolves the newest successful
-      # 'Build and Release' run for the tag's own commit, so operators only
-      # supply the tag. Fails closed when no such build exists — it never
-      # silently falls back to an unrelated run's artifacts.
-      - name: Resolve build run (explicit run_id or latest success for the tag)
+      # Validate the tag first, peel annotated tags to the exact commit SHA,
+      # verify the tag's pubspec version matches the tag name, and then validate
+      # BOTH explicit run_id and auto-resolved runs identically against
+      # .github/workflows/build.yml, repository, success status, and head SHA.
+      # Artifact archives are verified against the Actions API sha256 digest
+      # before extraction.
+      - name: Validate tag provenance and download verified artifacts
         id: resolve
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           INPUT_RUN_ID: ${{ github.event.inputs.run_id }}
           TAG_NAME: ${{ github.event.inputs.tag_name }}
         run: |
-          if [ -n "$INPUT_RUN_ID" ]; then
-            RUN_ID="$INPUT_RUN_ID"
-            echo "Using operator-supplied run_id: $RUN_ID"
-          else
-            git fetch --force origin "refs/tags/$TAG_NAME:refs/tags/$TAG_NAME"
-            TAG_SHA="$(git rev-list -n 1 "$TAG_NAME")"
-            echo "Tag $TAG_NAME -> commit $TAG_SHA"
-            RUN_ID="$(gh run list --workflow 'Build and Release' --status success --commit "$TAG_SHA" --json databaseId --limit 1 --jq '.[0].databaseId // empty')"
-            if [ -z "$RUN_ID" ]; then
-              echo "::error::No successful 'Build and Release' run found for $TAG_NAME ($TAG_SHA). Dispatch 'Build and Release' first, then re-run this workflow."
-              exit 1
-            fi
-            echo "Auto-resolved run_id: $RUN_ID (latest successful build of $TAG_SHA)"
+          set -euo pipefail
+          git check-ref-format "refs/tags/$TAG_NAME"
+          git fetch --force origin "refs/tags/$TAG_NAME:refs/tags/$TAG_NAME"
+          TAG_SHA="$(git rev-parse --verify "refs/tags/$TAG_NAME^{commit}")"
+          echo "Tag $TAG_NAME -> commit $TAG_SHA"
+
+          TAG_PUBSPEC=$(git show "$TAG_SHA:pubspec.yaml" | grep '^version:' | awk '{print $2}')
+          TAG_VER="${TAG_PUBSPEC%%+*}"
+          EXPECTED_TAG="v${TAG_VER}"
+          if [ "$TAG_NAME" != "$EXPECTED_TAG" ]; then
+            echo "::error::Tag $TAG_NAME does not match pubspec.yaml version at $TAG_SHA ($EXPECTED_TAG)."
+            exit 1
           fi
-          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
 
-      - name: Download all artifacts from run
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_ID: ${{ steps.resolve.outputs.run_id }}
-        run: |
-          mkdir -p downloaded_artifacts
-          gh run download "$RUN_ID" --repo "${{ github.repository }}" --dir downloaded_artifacts
-          echo "=== Downloaded Artifacts ==="
-          find downloaded_artifacts -type f
+          git show "$TAG_SHA:docs/CHANGELOG.md" > tag_changelog.md
+          python3 tool/extract_release_notes.py "$TAG_NAME" --changelog tag_changelog.md --output release_notes.md
 
-      - name: Stage release assets
+          python3 tool/validate_release_run.py resolve-and-download \
+            --repo "$REPO" \
+            --tag "$TAG_NAME" \
+            --tag-sha "$TAG_SHA" \
+            --workflow-path ".github/workflows/build.yml" \
+            --run-id "$INPUT_RUN_ID" \
+            --dest downloaded_artifacts
+
+          echo "tag_sha=$TAG_SHA" >> "$GITHUB_OUTPUT"
+          echo "version=$TAG_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Stage and validate release payloads
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ steps.resolve.outputs.version }}
         run: |
+          set -euo pipefail
           mkdir -p release_assets
-          # Find all release binary formats: APKs, debs, rpms, pkg.tar.zst, tar.gz, zip
-          find downloaded_artifacts -type f \( -name "*.apk" -o -name "*.deb" -o -name "*.rpm" -o -name "*.pkg.tar.zst" -o -name "*.tar.gz" -o -name "*.zip" \) | while read -r file; do
-            # Exclude intermediate build bundles if already packaged as zip/tar.gz
+          find downloaded_artifacts -maxdepth 2 -type f \( -name "*.apk" -o -name "*.deb" -o -name "*.rpm" -o -name "*.pkg.tar.zst" -o -name "*.tar.gz" -o -name "*.zip" \) | while read -r file; do
             fname=$(basename "$file")
             echo "Staging asset: $fname from $file"
             cp "$file" "release_assets/$fname"
           done
 
-          echo "=== Final Assets to Upload ==="
+          python3 tool/validate_release_run.py verify-payloads --dir release_assets --version "$RELEASE_VERSION"
+          echo "=== Staged Payloads ==="
           ls -lh release_assets/
 
-      # Supply-side checksums (installer SUPPLY fix): publish a SHA256SUMS file
-      # so install.sh can verify payloads even where the GitHub API `digest`
-      # field is absent (older releases). Generated BEFORE signing so the
-      # checksum file itself gets a Sigstore bundle + verification below, and
-      # is uploaded with the rest of release_assets/* without further changes.
       - name: Generate SHA256SUMS (supply-side checksums)
         run: |
+          set -euo pipefail
           rm -f release_assets/SHA256SUMS
-          ( cd release_assets && sha256sum -- * > SHA256SUMS )
+          ( cd release_assets && LC_ALL=C sha256sum -- * > SHA256SUMS && sha256sum -c SHA256SUMS )
           echo "=== SHA256SUMS ==="
           cat release_assets/SHA256SUMS
 
-      # Keyless supply-chain signatures (BRUTAL-4 follow-up): each asset gets
-      # a Sigstore bundle (Fulcio cert + Rekor transparency entry) bound to
-      # this workflow's OIDC identity — no long-lived keys to rotate or leak.
       - name: Install cosign
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: 'v2.4.3'
+          cosign-release: 'v3.1.6'
 
       - name: Sign release assets (keyless OIDC)
         run: |
+          set -euo pipefail
           for asset in release_assets/*; do
             [ -f "$asset" ] || continue
+            case "$asset" in
+              *.sigstore|*.sigstore.json) continue ;;
+            esac
             echo "Signing: $asset"
-            cosign sign-blob --yes --bundle "$asset.sigstore" "$asset"
+            cosign sign-blob --yes --bundle "$asset.sigstore.json" "$asset"
           done
           echo "=== Signature bundles ==="
-          ls -lh release_assets/*.sigstore
+          ls -lh release_assets/*.sigstore.json
 
-      - name: Verify signatures (fail closed)
+      - name: Verify checksums and signatures (fail closed)
         env:
           REPO: ${{ github.repository }}
+          WORKFLOW_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
+          ( cd release_assets && sha256sum -c SHA256SUMS )
+          REPO_ESCAPED=$(printf '%s' "$REPO" | sed 's/[.[\*^$+?(){}|\\]/\\&/g')
+          IDENTITY_RE="^https://github\\.com/${REPO_ESCAPED}/\\.github/workflows/publish-release\\.yml@refs/(heads/main|tags/v[0-9]+\\.[0-9]+\\.[0-9]+)$"
           for asset in release_assets/*; do
+            [ -f "$asset" ] || continue
             case "$asset" in
-              *.sigstore) continue ;;
+              *.sigstore|*.sigstore.json) continue ;;
             esac
-            [ -f "$asset.sigstore" ] || { echo "MISSING bundle for $asset"; exit 1; }
+            [ -f "$asset.sigstore.json" ] || { echo "MISSING bundle for $asset"; exit 1; }
             cosign verify-blob \
-              --bundle "$asset.sigstore" \
-              --certificate-identity-regexp "^https://github.com/$REPO/" \
+              --bundle "$asset.sigstore.json" \
+              --certificate-identity-regexp "$IDENTITY_RE" \
               --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              --certificate-github-workflow-repository "$REPO" \
+              --certificate-github-workflow-sha "$WORKFLOW_SHA" \
               "$asset"
           done
-          echo "All signatures verify against this repo's workflow identity."
+          echo "All checksums and Sigstore signatures verify against this workflow identity."
 
-      - name: Flatten and upload release assets
+      - name: Stage verified draft release and promote atomically
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.event.inputs.tag_name }}
+          TAG_SHA: ${{ steps.resolve.outputs.tag_sha }}
         run: |
-          echo "Uploading assets to release ${{ github.event.inputs.tag_name }}..."
-          gh release upload "${{ github.event.inputs.tag_name }}" release_assets/* --repo "${{ github.repository }}" --clobber
+          set -euo pipefail
+          python3 tool/validate_release_run.py publish-draft \
+            --repo "$REPO" \
+            --tag "$TAG_NAME" \
+            --sha "$TAG_SHA" \
+            --assets-dir release_assets \
+            --notes-file release_notes.md \
+            --require-tag

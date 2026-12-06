@@ -28,6 +28,9 @@ on:
 
 permissions:
   contents: write
+  # build.yml declares id-token: write on its publish-release job; callers must
+  # carry the permission ceiling even when publish_to_release is false.
+  id-token: write
 
 env:
   MIN_COMMITS: '10'

@@ -92,7 +92,12 @@ def test_no_secret_is_interpolated_into_a_shell_script():
     offenders = []
     for path in workflow_files():
         for line_no, block in run_blocks(path):
-            for token in ("${{ secrets.", "${{ env."):
+            for token in (
+                "${{ secrets.",
+                "${{ env.",
+                "${{ github.event.inputs.",
+                "${{ inputs.",
+            ):
                 if token in block:
                     offenders.append(f"{os.path.basename(path)}:{line_no} {token}")
     assert not offenders, (
@@ -102,6 +107,32 @@ def test_no_secret_is_interpolated_into_a_shell_script():
         "heredoc delimiter is the one place the substitution is needed; there "
         "is none today, and `printf` avoids it:\n  " + "\n  ".join(offenders)
     )
+
+
+def test_release_workflows_do_not_publish_unsigned_or_generated_notes():
+    build_text = (
+        open(os.path.join(WORKFLOWS, "build.yml"), encoding="utf-8").read()
+    )
+    publish_text = (
+        open(os.path.join(WORKFLOWS, "publish-release.yml"), encoding="utf-8").read()
+    )
+    nightly_text = (
+        open(os.path.join(WORKFLOWS, "nightly.yml"), encoding="utf-8").read()
+    )
+
+    assert "--generate-notes" not in build_text
+    assert "extract_release_notes.py" in build_text
+    assert "publish-draft" in build_text
+    assert "cosign sign-blob" in build_text
+    assert "cosign verify-blob" in build_text
+    assert "SHA256SUMS" in build_text
+
+    assert "resolve-and-download" in publish_text
+    assert "extract_release_notes.py" in publish_text
+    assert "publish-draft" in publish_text
+    assert "v2.4.3" not in publish_text
+
+    assert "id-token: write" in nightly_text
 
 
 def test_the_secret_scanner_reads_run_blocks():
