@@ -15,15 +15,11 @@ import java.util.TimeZone
 //
 // `app_flutter/grablytic.db` has TWO owners inside one process:
 //   * Dart sqflite (canonical owner) — see
-//     lib/core/database/download_history_db.dart `_initDb` (lines 184-287):
-//     plain `openDatabase`, NO `onConfigure`, NO `PRAGMA journal_mode`, NO
-//     busy-timeout. Upstream sqflite keeps WAL disabled by default on
-//     Android (it needs either the manifest meta-data
-//     `com.tekartik.sqflite.wal_enabled` or an `onConfigure` PRAGMA; neither
-//     is present — AndroidManifest.xml has no such meta-data), so the file
-//     runs in rollback-journal (DELETE) mode with the platform default
-//     busy-timeout of 0: any write/write overlap fails immediately with
-//     SQLITE_BUSY instead of waiting.
+//     lib/core/database/download_history_db.dart `_initDb`, which enables
+//     `PRAGMA journal_mode = WAL`, `PRAGMA busy_timeout = 5000`, and
+//     `PRAGMA synchronous = NORMAL` via `onConfigure`. Once WAL is persisted in
+//     the DB header, Kotlin connections inherit it, while older rollback-mode
+//     DBs before upgrade still rely on the retry/timeout defense below.
 //   * Kotlin ad-hoc connections (this file + ObservedSourcesPollWorker).
 //
 // A true single owner would need the sweep/query path moved behind a
@@ -140,7 +136,7 @@ object DownloadDbSweepHelper {
      * Callers MUST NOT treat it as clean: the canonical Dart startup sweep
      * (`DownloadHistoryDb.sweepActiveToInterrupted`, driven by
      * `DownloadProvider.restoreInterruptedDownloads` at
-     * lib/providers/download_provider.dart:656-657) will redo the work once
+     * lib/providers/download_provider.dart:809-810) will redo the work once
      * the Dart owner is up.
      */
     const val SWEEP_DEFERRED = -1

@@ -1,7 +1,7 @@
 import 'dart:async' show FutureRecord2, runZonedGuarded, unawaited;
 import 'dart:convert';
 import 'dart:io' show Platform;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -238,6 +238,13 @@ Future<void> _migrateLegacyCrash(
         tag: 'reporting');
   }
 }
+
+@visibleForTesting
+Future<void> migrateLegacyCrashForTesting(
+  PendingReportStore? store,
+  SharedPreferences prefs,
+) =>
+    _migrateLegacyCrash(store, prefs);
 
 class GrablyticApp extends ConsumerWidget {
   const GrablyticApp({super.key});

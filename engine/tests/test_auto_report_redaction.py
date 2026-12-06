@@ -128,3 +128,40 @@ def test_notify_exception_does_not_leak_secrets(monkeypatch):
     body = res.get("body", "")
     assert "abcdef123456" not in body
     assert "abcdef123456" not in res.get("title", "")
+
+
+@pytest.mark.unit
+def test_env_specs_reports_ytdlp_version_string():
+    gn = _gn()
+    specs = gn.env_specs()
+    assert not specs["yt_dlp"].startswith("<module ")
+
+
+@pytest.mark.unit
+def test_build_body_avoids_hardcoded_beta_version(monkeypatch):
+    gn = _gn()
+    monkeypatch.delenv("GRABLYTIC_APP_VERSION", raising=False)
+    body = gn.build_body("summary")
+    assert "0.0.1-beta+1" not in body
+    assert "- App version: unknown" in body
+
+
+@pytest.mark.unit
+def test_create_issue_redacts_body_at_boundary(monkeypatch):
+    gn = _gn()
+    captured = {}
+
+    def _fake_api(method, url, token, payload, timeout=20):
+        captured["payload"] = payload
+        return 201, {"html_url": "https://github.com/OnlyXianzo/Grablytic/issues/1"}
+
+    monkeypatch.setattr(gn, "_api_request", _fake_api)
+    url = gn.create_issue(
+        "Crash https://secret.example/a?token=tok123456",
+        "Body /home/alice/secret.mp4 password=hunter2",
+        token="fake-token",
+    )
+    assert url == "https://github.com/OnlyXianzo/Grablytic/issues/1"
+    assert "tok123456" not in captured["payload"]["title"]
+    assert "hunter2" not in captured["payload"]["body"]
+    assert "/home/alice" not in captured["payload"]["body"]
