@@ -24,7 +24,7 @@ Report a vulnerability privately:
 
 | Asset | Storage Location | Accessibility |
 |---|---|---|
-| Session cookies (`cookies.txt`, 0600) | App-private storage | App only (sandboxed) |
+| Session cookies (app-private profile files; `0600` on desktop) | App-private storage | App only (sandboxed on Android; `0600` chmod on Linux/macOS) |
 | Non-secret settings and presets | SharedPreferences (private) | App only |
 | Proxy credentials | `flutter_secure_storage` (Android Keystore-backed) | App only; not stored in history JSON |
 | Download history | App-private SQLite database | App only; proxy fields are scrubbed |
@@ -48,7 +48,7 @@ Report a vulnerability privately:
 - **Hardened Extraction**: Extraction routines reject path traversal (Zip-Slip / Tar-Slip), absolute paths, path escapes, and unsafe symlinks.
 - **JS Runtime Allowlist**: Only approved challenge solver components execute within the sandbox.
 - **Validated Downloader Arguments**: aria2c connection chunk counts are bounded (1–16), parameters validated against injection, and DASH/HLS routed to native handling.
-- **Secrets & Token Hygiene**: No hardcoded API keys; TLS validation enforced; immutable PendingIntents; non-exported services; parameterized SQL queries; `0600` permissions on cookie files.
+- **Secrets & Token Hygiene**: No hardcoded API keys; TLS validation enforced; immutable PendingIntents; non-exported services; parameterized SQL queries; cookie jars isolated in app-private files (`0600` permissions on POSIX desktop, Android app sandbox on mobile).
 - **Automated Redaction**: Sensitive session tokens, signatures (`sig=`, `lsig=`), passwords, and authorization headers are automatically scrubbed from application logs.
 
 ## Applied Security Hardenings
@@ -73,14 +73,17 @@ Reports are captured locally, redacted, and only sent when the user says so.
    **Settings → Report a problem**.
 3. The form shows the user's own description, a category, and a *Review
    included information* panel with the exact text that would be filed.
-4. Sending opens a prefilled `github.com/.../issues/new` page. A build that was
-   deliberately compiled with a token may post through the API instead; in that
-   case the app only reports success when GitHub returned an issue URL.
+4. Sending in every normal build opens a prefilled `github.com/.../issues/new`
+   page in your browser for you to submit. Normal builds carry no compiled-in
+   or `--dart-define` GitHub token. Only a custom source build that passes an
+   explicit token to `GithubReporter(token: ...)` can post via the API; in
+   that case the app only reports success when GitHub returns an issue URL.
 
-Capture is **not** gated on the auto-send switch. Otherwise an install that
-left it off would lose every crash, which is what used to happen. The switch
-only decides whether a queued crash may be filed without asking, and it is off
-by default.
+Capture is **not** gated on the *Send crash reports automatically* switch.
+Otherwise an install that left it off would lose every crash. The switch is
+off by default and only decides whether a queued crash may be filed without
+asking when a custom build has an injected token; in every normal tokenless
+build, queued reports stay on disk until you press Send.
 
 ### What a report contains
 
@@ -134,15 +137,16 @@ GitHub issue against the configured repository (default
 
 | Included | Redacted before it leaves the device |
 |---|---|
-| Exception type and message | URL userinfo passwords (`user:***REDACTED***@host`) |
-| Full traceback frames | `token=` / `sig=` / `lsig=` / `key=` / `auth=` query parameters |
-| Tail of `server_logs.log` (up to 15 KB) | The same parameter names as query strings, plus dict keys matching `cookie`, `token`, `password`, `secret`, `auth`, `proxy`, `api_key`, `session`, `po_token` |
+| Exception type and message | Whole `http(s)://` URLs (`[URL removed]`), URL userinfo passwords (`user:***REDACTED***@host`), and local file paths (`[local path removed]`) |
+| Full traceback frames | `token=` / `sig=` / `lsig=` / `key=` / `auth=` query parameters, `Authorization`/`Cookie` headers, `Bearer`/`Basic` tokens, and local paths |
+| Tail of `server_logs.log` (up to 15 KB) | Same scrubbers as above, plus dict keys matching `cookie`, `token`, `password`, `secret`, `auth`, `proxy`, `api_key`, `session`, `po_token` |
 | Platform versions (OS, Python, yt-dlp) | Nothing |
 | The IPC method that failed | Nothing |
 
-**What is NOT redacted:** the URL path and query parameter *names*, the
-video/channel identifiers in a URL, and file names. If you need those
-gone too, disable the log tail with `GRABLYTIC_REPORT_LOG_TAIL=0`.
+**Note:** `redact_text` removes all `http(s)://` URLs and local paths in the
+title, body, traceback, and log tail before filing (even at the `create_issue`
+boundary). You can still disable the log tail completely with
+`GRABLYTIC_REPORT_LOG_TAIL=0`.
 
 ### Configuration
 

@@ -35,10 +35,11 @@ keeps the fiddly parts out of your way: picking the right stream, merging
 video and audio, embedding subtitles and chapters, resuming a download that
 died halfway.
 
-It runs on Android 7.0 and up (the build sets `minSdk 24`), Windows 10/11 and
-Linux. iOS is not
-supported and there is no plan for it, mostly because everything here leans on
-being able to spawn processes and write into the filesystem.
+It targets Android 7.0+ (the build sets `minSdk 24`), Windows 10/11, and
+Linux; see [`docs/troubleshooting.md`](docs/troubleshooting.md#which-platforms-are-supported-and-verified)
+for which targets are actually run in CI vs unverified. iOS is not supported and
+there is no plan for it, because the app leans on spawning processes and
+writing into the filesystem.
 
 The project is at `0.0.6`, still early. It works and it is used, but treat it
 like beta software: read the release notes, keep a backup of anything you
@@ -62,8 +63,10 @@ Obtainium, choose *Add App* and paste
 | [universal](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.theonly.grablytic%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FOnlyXianzo%2FGrablytic%22%2C%22author%22%3A%22OnlyXianzo%22%2C%22name%22%3A%22Grablytic%22%2C%22additionalSettings%22%3A%22%7B%5C%22apkFilterRegEx%5C%22%3A%5C%22universal%5C%22%7D%22%7D) | all | both | if you have no idea which one you need |
 
 The APKs are built by [`build.yml`](.github/workflows/build.yml) and attached
-to each release as `grablytic-v<version>-<variant>.apk`. Release builds are
-published as normal (not pre-release) releases so Obtainium picks them up.
+to each release as `grablytic-v<version>-<variant>.apk` alongside `SHA256SUMS`
+and Cosign `.sigstore.json` bundles before the draft release is promoted.
+Release builds are published as normal (not pre-release) releases so Obtainium
+picks them up.
 
 > Renamed from TrueStream in 0.0.2. The application ID changed from
 > `com.theonly.truestream` to `com.theonly.grablytic`, so Android treats it as
@@ -105,20 +108,22 @@ installed.
 **Resuming.** Every download writes progress into SQLite as it runs. If the app
 dies, gets killed by the system, or the phone reboots, the next start sweeps
 anything unfinished into an `interrupted` state and offers to pick it up from
-where it stopped. Filesystem `.part` files are also scanned as a fallback, so a
-download that lost its database row still gets found.
+where it stopped. Filesystem `.part` files (in cache and download folders up to
+4 subfolder levels) are also scanned as a fallback, so a download that lost its
+database row still gets found.
 
 **Errors that say something.** Failures come back typed (`GEO_BLOCKED`,
 `RATE_LIMITED`, `ERROR_DRM`, and so on) with `recoverable` and `suggests_vpn`
 flags, and the UI offers the matching action. You should not have to read a raw
 traceback to know that the video is region-locked.
 
-**Android specifics.** FFmpeg and Deno/Node ship inside the APK, so there is no
+**Android specifics.** FFmpeg and Node/Deno ship inside the APK, so there is no
 "install this helper app" prompt and no `REQUEST_INSTALL_PACKAGES` permission.
 Downloads run in a foreground service with a progress notification and survive
 screen lock. Sharing a link from another app opens a small sheet asking what
-you want before anything downloads. PO tokens and YouTube's JS challenges are
-handled by Deno, Node or QuickJS, in that order of preference.
+you want before anything downloads. YouTube JS challenges are handled by Node
+or Deno (`node` is preferred on Android when bundled; `armv7-node` ships Node
+only).
 
 **Privacy.** No account, no analytics, no ad SDKs. Cookies and logins are
 opt-in and, when you do use them, stored in app-private files with owner-only
@@ -138,7 +143,9 @@ says exactly that instead of pretending it filed something.
 
 *Send crash reports automatically* (Settings → System & Diagnostics) is a
 separate switch and is off until you turn it on. Even then nothing is uploaded
-by a build that has no token, which is every normal build.
+by a normal build: no stock binary carries or accepts a compiled-in GitHub
+token (only a custom source build that explicitly passes a token to
+`GithubReporter` can post via the API).
 
 The Python engine's own notifier is a developer tool: it needs
 `GRABLYTIC_AUTO_REPORT=1` and a `GITHUB_TOKEN` in its environment, neither of
@@ -168,8 +175,9 @@ Most of this release is about what the app does when something fails.
 - **One version everywhere.** About, the report composer and a crash body read
   the same stamped value instead of three hardcoded strings.
 - **"Detailed engine logging" reaches yt-dlp**, not just the app log.
-- **The interrupted-downloads card finds nested downloads** and aria2c control
-  files, matching what the resume scan actually looks at.
+- **The interrupted-downloads card finds nested `.part` downloads** up to 4
+  subfolder levels, matching what the resume scan actually looks at, and cleans
+  up companion `.part.aria2` and `.ytdl` sidecars on dismiss or retry.
 
 The two review rounds behind 0.0.5 and 0.0.6 are written up in the
 [changelog](docs/CHANGELOG.md) and the [audit records](docs/audits/), including
@@ -281,7 +289,9 @@ The short list of things that were deliberately made difficult:
 - Direct HTTP(S) requests from the engine, including redirect hops, are pinned
   to vetted public addresses. Explicitly configured proxies are treated as a
   trusted egress boundary, because the proxy resolves the origin.
-- JS that comes from the network is allowlisted by SHA-256 before it runs.
+- Local PO-token stubs are allowlisted by SHA-256 before running (`po_token.py`);
+  remote `ejs:github` challenge scripts rely on yt-dlp's SHA3-512 checksum and
+  version pin rather than our local stub list.
 - aria2c arguments are clamped (one to sixteen connections) and aria2c is never
   used for DASH/HLS.
 - Temp directories are `0700`, downloaded binaries are checksummed or the
@@ -297,10 +307,10 @@ rather than a public issue. Details are in [`docs/security.md`](docs/security.md
 
 | Symptom | What to try |
 |---|---|
-| YouTube downloads fail or stop at the format list | Check Diagnostics for `js_runtime`. It should read `deno` or `quickjs`. Re-run bootstrap; on desktop the Deno download needs network access. |
+| YouTube downloads fail or stop at the format list | Check Diagnostics for `js_runtime`. It should read `node`, `deno`, or `quickjs`. Re-run desktop bootstrap or rebuild Android with native packages. |
 | FFmpeg missing (Android) | You are probably on a contributor build made with `-PskipNativePackages`. Rebuild with the packages, or set a custom FFmpeg path in Settings. |
 | Progress sticks at 99% | On purpose. The last percent is reserved for the terminal `finished` event. Check the live log for the post-processing stage. |
-| Resume finds nothing | The scan covers the cache directory and the download folder, including subfolders. Files older than 24 hours are listed as expired, and Resume is offered only for fresh files that still have a recoverable URL, from the `.info.json` sidecar when one exists. |
+| Resume finds nothing | Both the evidence probe and the scan walk the cache directory and the download folder up to 4 subfolder levels for `.part` files (standalone `.aria2` without `.part` is not resumable). Files older than 24 hours are listed as expired, and files that fail 3 resume tries are marked exhausted for fresh retry. |
 | Anything else | Settings → Diagnostics & Logs → Export gives you `app_logs.txt` and `server_logs.log`. |
 
 Longer answers live in [`docs/troubleshooting.md`](docs/troubleshooting.md).

@@ -167,7 +167,7 @@ list and wins on conflicts.
    - Write pytest functions with plain `assert` statements.
    - Cover normal cases, edge cases, and error paths.
 3. **Wire into the IPC dispatch** in `engine/grablytic_engine/__main__.py`:
-   - Add an `elif method == "<namespace>/<action>"` branch that calls your function.
+   - Add the method name to `contract.METHODS` (`engine/grablytic_engine/contract.py`) and register its handler in `_METHOD_HANDLERS` (`__main__.py` fails fast at import if the two drift).
    - Return a JSON-serializable dict (include `"success": True/False` for error reporting).
 4. **Update the public API** in `engine/grablytic_engine/__init__.py` if the function should be accessible from the package level.
 5. **Run tests:** `pytest engine/tests/ -v` and verify all pass.

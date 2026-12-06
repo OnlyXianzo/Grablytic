@@ -83,16 +83,22 @@ apply here like everywhere else.
 ## Before you tag
 
 ```bash
-grep '^version:' pubspec.yaml          # the number the tag will use
-pytest engine/tests/ -q                # engine suite
-flutter analyze && flutter test        # app suite and analyzer
-python3 tool/check_doc_links.py        # docs still resolve
-python3 tool/check_version_literals.py # no version literal crept back in
+grep '^version:' pubspec.yaml                   # the number the tag will use
+python3 tool/extract_release_notes.py "v$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d+ -f1)"
+pytest engine/tests/ -q                         # engine suite
+pytest tool/tests -q                            # tooling and workflow gates
+flutter analyze && flutter test                 # app suite and analyzer
+python3 tool/check_doc_links.py                 # docs still resolve
+python3 tool/check_version_literals.py          # no version literal crept back in
 ```
 
-Then dispatch **Build and Release** from `main`. It runs the verify gate
-first, builds every platform, and creates the release. Run **Publish Release
-Assets** afterwards to attach `SHA256SUMS` and the cosign bundles.
+Then dispatch **Build and Release** from `main`. It runs the verify gate and
+`release-preflight` (tag binding plus curated changelog extraction), builds
+every platform, generates `SHA256SUMS` and `.sigstore.json` Cosign bundles,
+verifies every signature fail-closed inside a private draft release, and
+promotes the release publicly once every check passes. **Publish Release Assets**
+remains available for recovering or re-publishing a tagged build run after the
+tag exists, enforcing the same provenance, digest, and signing gates.
 
 ## Housekeeping in `CHANGELOG.md`
 

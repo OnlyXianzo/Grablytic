@@ -1,7 +1,7 @@
 # Building From Source
 
-> Last updated: **2026-10-21**. Covers bundled jniLibs packages, the Deno/Node
-> variants, the `lintVital` workaround, and the current engine suite.
+> Last updated: **2026-12-06**. Covers bundled jniLibs packages, the six Android
+> APK variants, mandatory release signing, and consolidated Cosign releases.
 
 ## Prerequisites
 
@@ -22,9 +22,10 @@
 |---|---|---|
 | **yt-dlp** (+ `yt-dlp-ejs`) | Bundled via Chaquopy pip block | Installed into uv venv at bootstrap |
 | **FFmpeg** | Bundled in jniLibs (`libffmpeg.so`, SHA-256 pinned) | Auto-downloaded on first launch (SHA-256 verified) |
-| **Deno** (JS runtime) | Bundled in jniLibs (`libdeno.so`) | Auto-downloaded on first launch (SHA-256 verified) |
+| **Node.js** (JS runtime) | Bundled in jniLibs (`libnode.so`, primary on Android) | System `node` on PATH (fallback) |
+| **Deno** (JS runtime) | Bundled in jniLibs (`libdeno.so`, in `-deno` and `universal` APKs) | Auto-downloaded on first launch (SHA-256 verified) |
 | **aria2c** | System/`bin/` path (optional) | Auto-downloaded on first launch (SHA-256 verified) |
-| **QuickJS** | `python-quickjs` binding (fallback JS runtime) | Optional (`qjs` on PATH) |
+| **QuickJS** | Not bundled (`python-quickjs` has no Android wheel) | Optional (`qjs` on PATH) |
 
 Custom binary paths can be configured in **Settings → Binaries**.
 On Android, bundled jniLibs paths always win (only APK-origin files
@@ -73,24 +74,25 @@ and the Chaquopy pin in `android/app/build.gradle.kts` together.
 
 ### Android
 
-Chaquopy bundles Python 3.11 and the engine into the APK. yt-dlp and curl_cffi
-are installed via pip during the Gradle build. The Python source lives in
-`engine/` and is compiled into the APK automatically.
+Chaquopy bundles Python 3.11 and the engine into the APK. `yt-dlp` is installed
+via pip during the Gradle build. The Python source lives in `engine/` and is
+compiled into the APK automatically.
 
 **Native packages:** `android/app/packages.gradle.kts` fetches verified
-`ytdlnis-packages` APKs at build time (SHA-256 pinned), extracts the `lib` `.so`
-files into our own jniLibs, and `BinaryPackageManager` resolves + probes them
-at runtime. No helper APKs, no `REQUEST_INSTALL_PACKAGES`, manifest unchanged
-(`INTERNET` + capped storage only).
+`ytdlnis-packages` APKs and the Maven Central FFmpeg AAR at build time (SHA-256
+pinned), extracts the `lib` `.so` files into our own jniLibs, and
+`BinaryPackageManager` resolves and probes them at runtime. No helper APKs, no
+`REQUEST_INSTALL_PACKAGES`, manifest unchanged (`INTERNET` + capped storage
+only).
 
 ```bash
-# Release APK (signed with key.properties if present)
+# Release APK (android/key.properties is required; Gradle fails without it)
 flutter build apk --release
 
 # Debug APK
 flutter build apk --debug
 
-# Contributor build WITHOUT bundled ffmpeg/deno (falls back to bin/ paths)
+# Contributor build WITHOUT bundled ffmpeg/deno/node (falls back to bin/ paths)
 flutter build apk --debug -PskipNativePackages
 ```
 
@@ -107,34 +109,37 @@ challenge path (yt-dlp EJS). Upstream wrapper sizes, measured 2026-09-13 from
 | Deno 2.7.7 | ~91 MB | ~152 MB |
 | Node.js 25.3.0 | ~50 MB | ~82 MB |
 
-Deno is yt-dlp's default/recommended runtime (permission-sandboxed, fastest);
-Node solves the same challenges and saves ~40 MB download / ~70 MB installed.
-Pinned versions satisfy yt-dlp's floors (deno ≥ 2.0, node ≥ 20; solver builds want
-deno ≥ 2.3 / node ≥ 22). Three release variants are shipped:
+Deno is yt-dlp's upstream recommended desktop runtime. Node.js solves the same
+EJS challenges, saves ~40 MB download / ~70 MB installed, and links cleanly on
+Android Bionic (upstream `ytdlnis-packages` Deno builds have hit missing
+`libsqlite3.so` issues). Pinned versions satisfy yt-dlp's floors (`deno >= 2.0`,
+`node >= 20`; solver builds want `deno >= 2.3` / `node >= 22`). Six release
+variants are built and published by CI:
 
 | Variant | ABI | Runtime | Build command |
 |---|---|---|---|
-| `…-arm64-deno.apk` (default recommendation) | `arm64-v8a` | Deno | `flutter build apk --release -PtargetAbi=arm64-v8a -PjsRuntime=deno` |
-| `…-arm64-node.apk` (smaller) | `arm64-v8a` | Node.js | `flutter build apk --release -PtargetAbi=arm64-v8a -PjsRuntime=node` |
-| `…-universal.apk` (no choice needed) | all | both | `flutter build apk --release` (defaults: all ABIs, `-PjsRuntime=both`) |
+| `…-arm64-deno.apk` (`arm64-deno`) | `arm64-v8a` | Deno | `flutter build apk --release -PtargetAbi=arm64-v8a -PjsRuntime=deno` |
+| `…-arm64-node.apk` (`arm64-node`) | `arm64-v8a` | Node.js | `flutter build apk --release -PtargetAbi=arm64-v8a -PjsRuntime=node` |
+| `…-armv7-node.apk` (`armv7-node`) | `armeabi-v7a` | Node.js | `flutter build apk --release -PtargetAbi=armeabi-v7a -PjsRuntime=node` |
+| `…-x86_64-deno.apk` (`x86_64-deno`) | `x86_64` | Deno | `flutter build apk --release -PtargetAbi=x86_64 -PjsRuntime=deno` |
+| `…-x86_64-node.apk` (`x86_64-node`) | `x86_64` | Node.js | `flutter build apk --release -PtargetAbi=x86_64 -PjsRuntime=node` |
+| `…-universal.apk` (`universal`) | all | both | `flutter build apk --release` (defaults: all ABIs, `-PjsRuntime=both`) |
 
 Notes:
 - `-PjsRuntime` accepts only `deno|node|both`; anything else fails the build loudly.
-  Omitting it reproduces the pre-variant APK exactly (default `both`).
-- The runtime fallback chain needs no per-variant app changes: if a `.so` is absent,
-  `BinaryPackageManager` skips it and the engine uses whichever runtime is present
-  (deno → node → QuickJS).
+  Omitting it reproduces the pre-variant universal APK (default `both`).
+- On Android, `_configure_js_runtime()` checks `node` first and then `deno`, so
+  `universal` uses `libnode.so` by default while `-deno` variants use `libdeno.so`.
+  `python-quickjs` is not bundled on Android; desktop checks `deno`, then `qjs`
+  on `PATH`, then `node`.
 - Deno has no `armeabi-v7a` build upstream, only arm64 and x86_64. armv7 devices take
-  the Node or universal variant. (`packages.gradle.kts` skips Deno on armv7 automatically.)
+  `armv7-node` or `universal`. (`packages.gradle.kts` skips Deno on armv7 automatically.)
 - Deliberately NOT Gradle `splits{}` / product flavors: `splits{}` conflicts with the
   Chaquopy-mandated `ndk.abiFilters` block (hard build error), and flavor-level abiFilters
   are silently ignored by the Flutter Gradle plugin ≥ 3.35. The `-PtargetAbi`/`-PjsRuntime`
   CI matrix produces the same artifacts without either risk.
 - First-run download of the runtime instead of bundling is NOT possible on Android:
   API 29+ forbids executing app-downloaded files (W^X), so only APK-bundled jniLibs run.
-- CI builds five ABI/runtime variants (`arm64-deno`, `arm64-node`,
-  `armv7-node`, `x86_64-deno`, `x86_64-node`) plus a separate `universal`
-  package, six assets in all. Those are the names the README links to.
 
 **Platform notes:**
 - `minSdk = 24` (Chaquopy requirement; Android 7.0+ devices)
@@ -142,7 +147,13 @@ Notes:
 - ABIs `arm64-v8a`, `armeabi-v7a` and `x86_64` via `ndk.abiFilters`. The default
   APK is universal; `-PtargetAbi=<abi>` narrows it. Chaquopy hard-requires
   `abiFilters`, which AGP forbids combining with `--split-per-abi`.
-- Signing: place `key.properties` in `android/` with `storeFile`, `storePassword`, `keyPassword`, `keyAlias`
+- **Mandatory release signing:** `android/app/build.gradle.kts` fails the build
+  (`GradleException`) whenever `android/key.properties` (`storeFile`,
+  `storePassword`, `keyPassword`, `keyAlias`) is missing on release packaging
+  tasks (`assembleRelease`, `bundleRelease`, `packageRelease`, `signRelease`,
+  `installRelease`, `assemble`, `bundle`, `build`). Debug signing is never
+  used as a fallback for release artifacts. Non-packaging variant checks such as
+  `lintRelease` still run without a keystore.
 - CMake 3.31+ required (install via Android SDK manager if needed)
 - `lintVital*` tasks are disabled (`android/app/build.gradle.kts`), which works around
   an AGP/Kotlin-script analysis crash on `KaModule`; re-enable after AGP fix
@@ -263,30 +274,40 @@ The `build.yml` GitHub Actions workflow produces multi-architecture binaries acr
   - 64-bit portable release zip (`grablytic-windows-x64.zip`) and release bundle with engine included
 
 To trigger: go to GitHub → Actions → **Build and Release** → **Run workflow**.
-This is the primary single-dispatch path: it runs the verify gate, builds
-every platform, derives the tag from `pubspec.yaml` (`v<version-core>`), and
-creates/updates that version-tagged GitHub release.
+This is the primary single-dispatch release path. Before building, a
+`release-preflight` job derives `TAG` from `pubspec.yaml` (`v<version-core>`),
+checks `origin` so a mismatched existing tag or already-published release fails
+closed, and extracts the curated release section from `docs/CHANGELOG.md`
+(`tool/extract_release_notes.py`, failing closed if missing or empty). After
+the matrix finishes, `publish-release` validates all 15 payloads, generates
+`SHA256SUMS`, signs all 16 files with keyless Cosign (`v3.1.6` via
+`cosign-installer@v4.1.4`) into `.sigstore.json` bundles, verifies every
+checksum and Sigstore signature against the repository workflow identity,
+stages all 32 files into a **private draft** release bound to `github.sha`,
+and only promotes the draft public (`--draft=false`, `--latest`) once every
+draft asset matches.
 
-### Hardened Publish (`publish-release.yml`)
+### Hardened Re-Publish / Recovery (`publish-release.yml`)
 
-The `publish-release.yml` workflow attaches supply-chain hardening to an
-already-created release: a `SHA256SUMS` file (which `install.sh` prefers for
-fail-closed verification) plus keyless cosign/Sigstore bundles for every
-asset, verified fail-closed before upload. `build.yml`'s embedded publish
-does not do this step, so run this workflow after the release exists.
+Use `publish-release.yml` when re-publishing from an existing verified build run
+after a tag exists:
 
-It needs only the tag. `run_id` is optional and auto-resolves to the latest
-successful **Build and Release** run for the tag's own commit (an explicit
-`run_id` still pins an exact build; resolution fails closed when no
-successful build of that commit exists):
+1. `tag_name` is validated (`git check-ref-format`) and peeled to `TAG_SHA`,
+   and `pubspec.yaml` plus `docs/CHANGELOG.md` are verified at `TAG_SHA`.
+2. Both an explicit `run_id` and auto-resolved run IDs pass identical
+   provenance checks in `tool/validate_release_run.py`: canonical workflow ID
+   and path (`.github/workflows/build.yml`), repository and `head_repository`,
+   allowed trigger event, `completed`/`success` status, and `head_sha == TAG_SHA`.
+3. Each required artifact zip is downloaded and checked against the GitHub
+   Actions API `sha256` digest before extraction, then signed, verified with
+   Cosign, uploaded to a private draft, and promoted atomically.
 
 ```bash
-# 1. Build + create the release (tag derived from pubspec.yaml)
+# 1. Primary single-dispatch build + sign + curated notes + draft promotion
 gh workflow run "Build and Release" --ref main
-# 2. Attach SHA256SUMS + cosign bundles (run_id auto-resolved)
-gh workflow run "Publish Release Assets" --ref main -f tag_name=v0.0.6
-# Pin an exact build instead of auto-resolving (optional):
-gh workflow run "Publish Release Assets" --ref main -f tag_name=v0.0.6 -f run_id=<build-run-id>
+# 2. Manual recovery / re-publish from a tagged build (run_id optional)
+gh workflow run "Publish Release Assets" --ref main -f tag_name=v0.0.7
+gh workflow run "Publish Release Assets" --ref main -f tag_name=v0.0.7 -f run_id=<build-run-id>
 ```
 
 > Builds stamp three values with `--dart-define`: the Flutter SDK version
@@ -298,12 +319,12 @@ gh workflow run "Publish Release Assets" --ref main -f tag_name=v0.0.6 -f run_id
 
 ## Platform-Specific Notes
 
-- **Android minSdk**: 24 (required by Chaquopy; devices running Android 7.0+)
-- **Python bundling (Android)**: `ChaquoPy` Gradle plugin compiles `engine/` into the APK. yt-dlp and curl_cffi are installed via `pip {}` block in `build.gradle.kts`.
+- **Android minSdk**: 24 (required by Chaquopy; Android 7.0+)
+- **Python bundling (Android)**: `ChaquoPy` Gradle plugin compiles `engine/` into the APK. `yt-dlp` is installed via `pip {}` block in `build.gradle.kts`.
 - **Native bundling (Android)**: `packages.gradle.kts` + `BinaryPackageManager.kt`. Binaries run **in place** from `nativeLibraryDir`; `LD_LIBRARY_PATH` points at the extracted `usr/lib` tree.
-- **Python bundling (Desktop)**: Not bundled. The engine directory must be copied alongside the binary, or the built-in bootstrapper will download it on first launch.
+- **Python bundling (Desktop)**: Only `grablytic_engine` source is copied alongside the release binary. The host must have Python 3.11+ available, and `grablytic_engine` must sit beside the binary for the engine process and bootstrapper to start.
 - **Binary bootstrapper**: FFmpeg, aria2c (and Deno on desktop) are downloaded at runtime, SHA-256 verified (fail-closed, no checksum = no install), and extracted with Zip/Tar-Slip guards. Users can also point to custom paths in Settings.
-- **JS runtimes**: Deno preferred → Node → QuickJS. `remote_components=ejs:github` keeps challenge solvers fresh. See `docs/JS_RUNTIMES_ANDROID_RESEARCH.md`.
+- **JS runtimes**: On Android, `node` is checked before `deno` (Node links cleanly on Bionic; `-deno` variants ship only `libdeno.so`). On desktop, `deno` comes first, then `qjs` on `PATH`, then `node`. `remote_components=ejs:github` keeps challenge solvers fresh. See `docs/JS_RUNTIMES_ANDROID_RESEARCH.md`.
 - **FFmpeg**: Required for media processing (merging, remuxing). ~25-35 MB.
 - **aria2c**: Download accelerator for faster concurrent chunked downloads. ~3-5 MB. Never used for DASH/HLS (native downloader instead).
 - **iOS / Web**: Not currently supported as target platforms.
