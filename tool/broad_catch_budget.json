@@ -1,8 +1,5 @@
 {
-  "dart_broad_catch_in_lib": {
-    "limit": 230,
-    "why": "re-baselined (#125): the previous 163 counted only `catch (_)`, so the same handler binding `e` was invisible. 230 is every catch in lib/ with no `on Type` clause, counting all bindings; the 12 typed handlers are narrower by construction and stay out."
-  },
+  "dart_broad_catch_in_lib": 225,
   "python_broad_except_in_engine": {
     "limit": 236,
     "why": "re-baselined (#125): the pattern now also matches `except BaseException`, which is the one deliberate last-resort handler in downloader.py:1969 (after KeyboardInterrupt and Exception are handled above it). The previous 235 was the `except Exception` count alone."

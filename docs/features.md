@@ -1,6 +1,6 @@
 # Features
 
-> Last updated: **2026-10-21**. Capability catalog; settings paths are the app's
+> Last updated: **2026-12-06**. Capability catalog; settings paths are the app's
 > labels, not internal names.
 
 ## Downloading
@@ -14,7 +14,7 @@
 | Queue | FIFO engine queue, default 2 concurrent (3 on 8+ cores), clamped 1–5, queued status, enforced at every entry point | Simultaneous downloads |
 | Per-item controls | Overflow menu: redownload, audio re-fetch, delete (file + history), per-download logs | Home / Library item |
 | Section cutting | FFmpeg-only `download_sections` (`*10:15-20:00`), `force_keyframes_at_cuts`; bad specs warn-and-skip | Advanced |
-| Resume & DB recovery | SQLite schema v8 execution snapshots (`configJson`, byte counters, queue position), 5s heartbeat, automatic startup recovery sweep in `DownloadNotifier`, safe `BootReceiver` (reboot recovery without an illegal background FGS start), plus a `.part`/`.aria2` scan that also covers subfolders | Automatic |
+| Resume & DB recovery | SQLite schema v8 execution snapshots (`configJson`, byte counters, queue position), 5s heartbeat, automatic startup recovery sweep in `DownloadNotifier`, safe `BootReceiver` (reboot recovery without an illegal background FGS start), plus a bounded `.part` scan up to 4 subfolder levels (marks exhausted after 3 failed attempts and cleans companion `.part.aria2` / `.ytdl` sidecars) | Automatic |
 | Archive | `download_archive` skips repeats; optional per-folder archives | Download Archive |
 | Scheduling | Time window + weekdays queue gating | Schedule |
 | Observed sources & WorkManager | Android WorkManager `ObservedSourcesPollWorker` (`observed-sources-poll`, zero exact alarms), two-tier poll (Atom RSS tier 1, Chaquopy fallback tier 2), `seen_source_videos` deduplication, auto-queueing into the `downloads` table | Observed Sources & Settings → Schedule |
@@ -46,8 +46,8 @@
 |---|---|---|
 | Cookie auth | In-app WebView → Netscape cookie export | Cookie WebView / cookies path |
 | Session flags | Per-site login state (YouTube, Instagram, Twitter, Bilibili, Twitch) | Accounts |
-| PO Tokens | `po_token` generation (QuickJS/Deno), injected into `extractor_args.youtube` | Automatic |
-| JS runtimes | Deno (bundled/bootstrapped) → Node → QuickJS; `ejs:github` solvers; `yt-dlp-ejs` dependency | Diagnostics shows `js_runtime` |
+| PO Tokens | Local `po_token` solver stubs (`PO_TOKEN_SOLVER_ENABLED` off by default); `yt-dlp-ejs` handles live YouTube challenge solving | Automatic |
+| JS runtimes | Android: `node` → `deno` (Node preferred when present; `-deno` APKs bundle Deno). Desktop: `deno` → `qjs` (`qjs` on PATH plus the optional Python `quickjs` binding) → `node`. `ejs:github` solvers via `yt-dlp-ejs` | Diagnostics shows `js_runtime` |
 | Extractor strategy | `player_client = ["default", "mweb"]` multi-client (never forced single) | Automatic |
 | Anonymous first | `anonymous_first` tries no-auth before cookies | Privacy |
 
@@ -63,7 +63,7 @@
 | Update channels | stable / nightly / master; `update_check` diffs SHA-256 | Settings → Updates |
 | Persistent logs | `app_logs.txt` (Dart, 30 s flush) + `server_logs.log` (Python rotation) | Export |
 | Live viewer | Color-coded, level/tag/search/source filters, expand, auto-scroll | Diagnostics & Logs |
-| Crash capture | Flutter errors, uncaught Dart errors and unexpected engine exits become a redacted local report; it leaves the device only when you press Send, or without asking if you turned on auto-send | Settings → Report a problem, or the next-launch banner |
+| Crash capture | Flutter errors, uncaught Dart errors and unexpected engine exits become a redacted local report; normal builds never hold a GitHub token and only open a prefilled form when you press Send (auto-send applies only to custom token-injected builds) | Settings → Report a problem, or the next-launch banner |
 | Observers | Navigation + Riverpod + engine tracing | Automatic |
 
 ## Accessibility and theming

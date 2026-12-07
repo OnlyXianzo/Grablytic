@@ -4,6 +4,30 @@ Releases, newest first. Each section follows
 [`release-notes.md`](release-notes.md): what changed for someone installing
 this build, then the upgrade notes, then anything still broken.
 
+## Errata (2026-12-06)
+
+Corrections to historical notes below (kept outside versioned release sections
+so changelog extraction leaves tagged release text intact). Reconciled fixes on
+`main` are pending a release after `v0.0.6`; shipped `v0.0.6` binaries remain
+unchanged.
+
+- **Interrupted-downloads probe vs. scan (`v0.0.6`):** The `v0.0.6` notes below
+  described the probe walking up to 4 levels while claiming the scan found
+  downloads deeper than 4 levels and matched `.aria2` files. In `v0.0.6` code,
+  `resume.py` stopped at depth 2 and scanned `.part` only, while
+  `resume_evidence.dart` walked depth 4 and matched `.aria2`. On `main`
+  (pending the next release), both align on `.part` files up to depth 4, with
+  companion `.part.aria2` and `.ytdl` sidecar cleanup (standalone `.aria2`
+  without `.part` is not resumable).
+- **Crash auto-send (`v0.0.6`):** Stock tokenless builds never embed or read a
+  GitHub token (`--dart-define` token support was removed before `v0.0.6`), so
+  toggling *Send crash reports automatically* keeps reports local until manual
+  browser submission unless code explicitly injects a token.
+- **Release provenance (`v0.0.6`):** The historical `v0.0.6` GitHub release
+  carried 15 payload assets with GitHub API digests, generated release notes,
+  and no published `SHA256SUMS` or Sigstore bundles.
+- **Skills path (`2026-12-06`):** `skills/` moved to `.agents/skills/`.
+
 ## v0.0.6 — 2026-10-21
 
 This release is about what the app does when something fails. Crashes are

@@ -83,16 +83,28 @@ apply here like everywhere else.
 ## Before you tag
 
 ```bash
-grep '^version:' pubspec.yaml          # the number the tag will use
-pytest engine/tests/ -q                # engine suite
-flutter analyze && flutter test        # app suite and analyzer
-python3 tool/check_doc_links.py        # docs still resolve
-python3 tool/check_version_literals.py # no version literal crept back in
+grep '^version:' pubspec.yaml                   # the number the tag will use
+python3 tool/extract_release_notes.py "v$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d+ -f1)"
+pytest engine/tests/ -q                         # engine suite
+pytest tool/tests -q                            # tooling and workflow gates
+flutter analyze && flutter test                 # app suite and analyzer
+python3 tool/check_doc_links.py                 # docs still resolve
+python3 tool/check_version_literals.py          # no version literal crept back in
 ```
 
-Then dispatch **Build and Release** from `main`. It runs the verify gate
-first, builds every platform, and creates the release. Run **Publish Release
-Assets** afterwards to attach `SHA256SUMS` and the cosign bundles.
+Then dispatch **Build and Release** from `main` (tagged dispatch from a `vX.Y.Z`
+tag or `main` only; other branches are rejected in preflight). It runs the
+verify gate and `release-preflight`, builds every platform, generates
+`SHA256SUMS` and `.sigstore.json` Cosign bundles, verifies every checksum and
+Cosign bundle on the local staged files before upload, uploads all 32 files into
+a private draft release, verifies every draft asset's name, byte size, and
+GitHub API SHA-256 digest, and promotes the draft publicly (setting
+`make_latest` only when no newer release exists). **Publish Release Assets**
+can recover a missing release or existing draft from a tagged build run after
+the tag exists, using a shared `publish-release-<tag>` concurrency group to
+serialize concurrent publishes. Configure a GitHub repository tag protection
+ruleset blocking updates/deletions on `v*` tags so published tags stay bound to
+their verified commit.
 
 ## Housekeeping in `CHANGELOG.md`
 

@@ -1,6 +1,6 @@
 # Architecture Overview
 
-> Last updated: **2026-10-21**. Covers bundled jniLibs binaries, `DownloadService`,
+> Last updated: **2026-12-06**. Covers bundled jniLibs packages, `DownloadService`,
 > Kotlin-callback event delivery, JS runtimes, persistent logging, and the
 > crash-report pipeline.
 
@@ -19,14 +19,14 @@ event bridge) between Flutter and Python.
 | Python bridge (Android) | Chaquopy (Gradle plugin) | Embeds CPython 3.11 into the APK. Flutter calls Python via Platform Channels. |
 | Python bridge (Desktop) | JSON over stdin/stdout | Flutter spawns Python as a managed subprocess. Structured JSON-RPC messages over stdio. |
 | Event bridge (Android) | Kotlin `EngineEventListener.onEvent` callback | yt-dlp hooks push JSON straight to Kotlin → EventChannel. Replaces queue polling (no GIL/polling lag). Public interface so R8 cannot strip it. |
-| Native binaries (Android) | `BinaryPackageManager` + jniLibs | `libffmpeg.so` / `libdeno.so` shipped in our own jniLibs (SHA-256 pinned at build time). Executed **in place** in `nativeLibraryDir` (copies won't run on targetSdk > 28). Support trees extracted to `noBackupFilesDir/packages`. |
+| Native binaries (Android) | `BinaryPackageManager` + jniLibs | `libffmpeg.so`, `libnode.so`, and `libdeno.so` shipped in our own jniLibs (SHA-256 pinned at build time). Executed **in place** in `nativeLibraryDir` (copies won't run on targetSdk > 28). Support trees extracted to `noBackupFilesDir/packages`. |
 | Keep-alive (Android) | `DownloadService` (`dataSync` FGS) | Ongoing progress notification, `START_NOT_STICKY`, `onTimeout` stop. Covers process *survival*; process *death* still needs DB resume (follow-up). |
-| JS runtime (Android) | Deno `.so` (primary) · QuickJS (`python-quickjs`) | Executes YouTube's EJS challenges + PO Token generation. Priority: deno > node > quickjs. |
-| JS runtime (Desktop) | Deno (bootstrapped via GitHub releases) | V8-based runtime for YouTube JS decryption. Downloaded on first run, SHA-256 gated. |
+| JS runtime (Android) | Node.js `.so` / Deno `.so` | Executes YouTube's EJS challenges. Android checks `node` first (clean Bionic linkage; `-deno` APKs bundle Deno only; `python-quickjs` has no Android wheel). |
+| JS runtime (Desktop) | Deno (bootstrapped via GitHub releases) | V8-based runtime for YouTube JS decryption (`deno > qjs > node`). Downloaded on first run, SHA-256 gated. |
 | Challenge scripts | `yt-dlp-ejs` + `remote_components=ejs:github` (only when a JS runtime is configured; never without one) | Solver scripts auto-fetched; integrity gated by yt-dlp's own SHA3-512 + version pin (`ejs.py`), NOT by our SHA-256 stub allowlist (`po_token.verify_js_code` covers only the two inert local stubs). |
 | Media processing | FFmpeg (static binary / jniLibs `.so`) | Muxing DASH streams, audio extraction, subtitle/thumbnail embedding, chapter splitting/cutting. |
 | Download accelerator | aria2c (static binary) | Parallel fragments (`-x1..16`, validated). **Never** for DASH/HLS (native downloader instead, CVE-2026-50574). |
-| Persistence | SharedPreferences + SQLite | Settings/presets/playlists/auth in prefs; download history in SQLite (`sqflite` + `sqflite_common_ffi` on desktop). |
+| Persistence | SharedPreferences + Secure Storage + SQLite | Non-secret settings/presets/playlists in prefs; proxy credentials in `flutter_secure_storage`; cookie jars in app-private files (`FileCookieSecretStore`); download history in SQLite schema v8 (`sqflite` + `sqflite_common_ffi` on desktop). |
 | Logging | `AppLogger` (Dart) + `logger`/`persistent` (Python) | Buffered 30 s flush, `app_logs.txt` mirror, `RotatingFileHandler` (`server_logs.log`), traced IPC, global handlers, Riverpod/nav/engine observers. |
 | Crash reporting | `CrashReports` + `GithubReporter` (Dart), `github_notifier` (Python) | Capture is local and unconditional (redacted draft on disk, no network on the fatal path). A three-report queue with fingerprint dedup and a three-day prompt cooldown feeds a prefilled GitHub form the user submits. The Python notifier is a developer tool that needs an explicit token. |
 | Fonts | Bricolage Grotesque (headings) / Figtree (body) / Iosevka Charon Mono (mono) | Bundled in `assets/fonts/`, no runtime fetch. InstrumentSans remains only in legacy settings screens. |
@@ -154,21 +154,28 @@ event bridge) between Flutter and Python.
 | Screen | File | Navigation |
 |---|---|---|
 | Onboarding | `lib/features/onboarding/screens/onboarding_screen.dart` | Shown before first launch, routes to AppShell |
-| App Shell | `lib/features/shell/screens/app_shell.dart` | BottomNav (narrow) / NavigationRail (wide), IndexedStack |
-| Home | `lib/features/home/screens/home_screen.dart` | Tab 0: URL input, active downloads, format picker |
+| App Shell | `lib/features/shell/screens/app_shell.dart` | BottomNav (narrow) / NavigationRail (wide), `PageView` |
+| Crash Banner | `lib/features/shell/widgets/crash_recovery_banner.dart` | Next-launch dismissible crash recovery banner |
+| Home | `lib/features/home/screens/home_screen.dart` | Tab 0: URL input, active downloads, interrupted resume cards |
 | Format Picker | `lib/features/home/screens/format_picker_screen.dart` | Modal: format list, quality selection, container, muxed badges |
 | Batch Download | `lib/features/home/screens/batch_download_screen.dart` | Multi-URL paste, list management |
+| Batch Import | `lib/features/home/screens/batch_import_screen.dart` | Import URLs from clipboard or file |
+| Link Saver | `lib/features/home/screens/link_saver_screen.dart` | Offline link queue management |
+| Search Results | `lib/features/home/screens/search_results_screen.dart` | YouTube/SoundCloud search results |
+| Share Overlay | `lib/features/home/screens/share_overlay_screen.dart` | Dedicated overlay entrypoint (`shareMain`) for `ShareActivity` |
 | Media Preview | `lib/features/home/screens/media_preview_screen.dart` | Downloaded-file thumbnail + metadata, open in system player |
 | Playlist Selection | `lib/features/home/screens/playlist_selection_screen.dart` | Playlist URL → entry multi-select, reverse/shuffle, unavailable marking |
 | Share Sheet | `lib/features/home/widgets/share_intent_sheet.dart` | Bottom sheet: shared-URL choice UI, engine-ready gated |
 | Download Log Sheet | `lib/features/home/widgets/download_log_sheet.dart` | Bottom sheet: one download's logs (live + history) |
 | Overflow Menu | `lib/features/home/widgets/download_overflow_menu.dart` | Per-item actions: redownload, audio, delete, logs |
-| Batch Import | `lib/features/home/screens/batch_import_dialog.dart` | Dialog: import from clipboard or file |
 | Library | `lib/features/library/screens/library_screen.dart` | Tab 1: completed downloads, grid/list toggle |
 | Download History | `lib/features/library/screens/download_history_screen.dart` | SQLite history, search & filters |
 | Playlist Details | `lib/features/library/screens/playlist_details_screen.dart` | Playlist entry list, add/remove items |
 | Settings | `lib/features/settings/screens/settings_screen.dart` | Tab 2: all settings grouped by section |
 | About | `lib/features/settings/screens/about_screen.dart` | Version info, licenses, links |
+| Analytics | `lib/features/settings/screens/analytics_screen.dart` | Strictly local usage counters and failed-jobs view |
+| Report a problem | `lib/features/settings/screens/report_problem_screen.dart` | Redacted crash/bug report review and prefilled GitHub issue launcher |
+| Cookies | `lib/features/settings/screens/cookies_screen.dart` | Cookie profile import, validation, and management |
 | Presets | `lib/features/settings/screens/presets_screen.dart` | Download preset CRUD (7 predefined + custom) |
 | Profile Editor | `lib/features/settings/screens/profile_editor_screen.dart` | Site profile configuration |
 | Cookie WebView | `lib/features/settings/screens/cookie_webview_screen.dart` | In-app browser for cookie-based auth |
@@ -181,7 +188,7 @@ event bridge) between Flutter and Python.
 
 ## Navigation
 
-**AppShell** uses `IndexedStack` with 3 tabs:
+**AppShell** uses a `PageView` (`_pageController`) with 3 tabs:
 - Narrow (<600px): BottomNavigationBar with custom-styled `_NavItem` widgets
 - Wide (≥600px): `NavigationRail` with `VerticalDivider` + `Expanded`
 
@@ -220,23 +227,36 @@ All state that survives app restarts is persisted to `SharedPreferences` (settin
 abstract class EngineService {
   Future<Map<String, dynamic>> bootstrap();
   Future<void> setPaths(Map<String, dynamic> paths);
-  Future<Map<String, dynamic>> startDownload({String url, String downloadId, Map config, String networkType});
+  Future<Map<String, dynamic>> startDownload({required String url, required String downloadId, required Map<String, dynamic> config, required String networkType});
   Future<Map<String, dynamic>> cancelDownload(String downloadId);
   Stream<Map<String, dynamic>> get progressStream;
   Stream<Map<String, dynamic>> get logStream;
-  Future<Map<String, dynamic>> getFormats({String url, Map config});
-  Future<Map<String, dynamic>> getPlaylistInfo({String url, Map config});
+  Future<Map<String, dynamic>> getFormats({required String url, required Map<String, dynamic> config});
+  Future<Map<String, dynamic>> getPlaylistInfo({required String url, required Map<String, dynamic> config});
   Future<Map<String, dynamic>> search({required String query, String site = 'youtube', int limit = 20, required Map<String, dynamic> config});
   Future<String?> getSharedUrl();
   Stream<String> get sharedUrlStream;
   Future<Map<String, dynamic>> scanResumeCandidates({required String cacheDir});
+  Future<Map<String, dynamic>> reportResumeAttempt({required String cacheDir, required String filepath, required bool success});
   Future<Map<String, dynamic>> queueStatus();
   Future<Map<String, dynamic>> setConcurrency(int maxConcurrent);
   Future<Map<String, dynamic>> clearArchive();
+  Future<Map<String, dynamic>> exportLogToDownloads({required String sourcePath, required String displayName});
+  Future<Map<String, dynamic>> batteryExemptionStatus();
+  Future<Map<String, dynamic>> requestBatteryExemption();
+  Future<Map<String, dynamic>> networkMeteredStatus();
+  Future<Map<String, dynamic>> notificationPermissionStatus();
+  Future<Map<String, dynamic>> requestNotificationPermission();
   Future<Map<String, dynamic>> openNotificationSettings();
+  Future<Map<String, dynamic>> openUrl(String url);
+  Future<Map<String, dynamic>> openFile(String path);
   Future<Map<String, dynamic>> updateCheck();
   Future<Map<String, dynamic>> setUpdateChannel(String channel);
-  Future<Map<String, dynamic>> syncSchedule({required int intervalMinutes, required bool wifiOnly, required bool requiresCharging});
+  Future<Map<String, dynamic>> syncSchedule({required bool enabled, int intervalMinutes = 60, bool wifiOnly = true, bool requiresCharging = false});
+  Future<Map<String, dynamic>> syncQueueReminder({required bool enabled, int intervalMinutes = 180});
+  Future<void> showErrorNotification({required String downloadId, required String title, required String error});
+  Future<void> showSuccessNotification({required String downloadId, required String title, required String message});
+  void dispose();
 }
 ```
 
@@ -251,12 +271,12 @@ abstract class EngineService {
 
 2. **`DesktopEngineService`** (Windows/Linux via JSON stdin/stdout):
    - Spawns `python -m grablytic_engine` as a managed subprocess
-   - `.venv` detection in `engine/` directory first, falls back to `python3`
+   - Looks for `.venv` next to the app executable or inside `_dataDir` (plus `GRABLYTIC_PYTHON` in debug builds), falling back to system `python` / `python3`
    - JSON-RPC over line-delimited stdin/stdout with UUID request IDs
    - `_pending` map of `Completer`s for request/response correlation
    - Progress events identified by `{"type": "event", ...}`: broadcast via `StreamController`
    - Log lines identified by `{"type": "log", ...}`: filtered into `logStream`
-   - Auto-restart on unexpected process exit (up to 3 attempts)
+   - Auto-restart on unexpected process exit (up to 3 attempts, capturing `EngineExitError` for the recovery banner)
    - 30-second request timeout
 
 3. **`MockEngineService`** (testing):
@@ -273,11 +293,16 @@ Selection is automatic via `engineProvider`:
 
 | Class | File | Responsibility |
 |---|---|---|
-| `MainActivity` | `MainActivity.kt` | Chaquopy startup, MethodChannel/EventChannel setup, `paths/set` (bundled jniLibs win over Dart `bin/` paths), `EngineEventListener` callback sink, share-intent receiver, `DownloadService` start/update/done wiring, `download/queue_status` + `download/set_concurrency` + `download/clear_archive` handlers, `schedule/sync` handler for WorkManager scheduling, terminal finished/error/cancelled alert routing |
-| `BinaryPackageManager` | `BinaryPackageManager.kt` | Resolves `libffmpeg.so`/`libdeno.so` in `nativeLibraryDir`, extracts `lib*.zip.so` support trees to `noBackupFilesDir/packages`, `--version` probes, zip-slip guard, size-marker skip |
-| `DownloadService` | `DownloadService.kt` | `dataSync` foreground service: progress notification, `START_NOT_STICKY`, `onTimeout` stop, swipe-away handling, HIGH-importance completion/error alerts with per-download IDs. No new runtime permissions. |
-| `BootReceiver` | `BootReceiver.kt` | BroadcastReceiver for `ACTION_BOOT_COMPLETED` and `ACTION_MY_PACKAGE_REPLACED`. Sweeps SQLite `downloads` table to mark unfinished rows as `interrupted`. Never starts an FGS directly to comply with Android 14+ background execution limits. |
-| `ObservedSourcesPollWorker` | `ObservedSourcesPollWorker.kt` | WorkManager CoroutineWorker for `observed-sources-poll`. Runs periodic inexact checks with battery/network constraints. Executes two-tier poll (Atom RSS feed first; Chaquopy `extract_flat` fallback), checks against schema v4 `seen_source_videos` table, and queues new videos directly into SQLite. |
+| `MainActivity` | `MainActivity.kt` | Chaquopy startup, MethodChannel/EventChannel setup, `paths/set` (bundled jniLibs win over Dart `bin/` paths), `EngineEventListener` callback sink, share-intent receiver, `DownloadService` start/update/done wiring, `download/*` handlers, `schedule/sync`, `queue_reminder/sync`, system permission/intent/export handlers |
+| `ShareActivity` | `ShareActivity.kt` | Dedicated lightweight Android `ACTION_SEND` overlay host (`shareMain` entrypoint) |
+| `BinaryPackageManager` | `BinaryPackageManager.kt` | Resolves `libffmpeg.so`/`libdeno.so`/`libnode.so` in `nativeLibraryDir`, extracts `lib*.zip.so` support trees to `noBackupFilesDir/packages`, `--version` probes, zip-slip guard, size-marker skip |
+| `DownloadService` | `DownloadService.kt` | `dataSync` foreground service: progress notification, `START_NOT_STICKY`, `onTimeout` stop + DB sweep, swipe-away handling, HIGH-importance completion/error alerts with per-download IDs |
+| `BootReceiver` | `BootReceiver.kt` | BroadcastReceiver for `ACTION_BOOT_COMPLETED` and `ACTION_MY_PACKAGE_REPLACED` (`isSweepAction`). Sweeps SQLite `downloads` via `DownloadDbSweepHelper` (`goAsync()`) without starting a foreground service |
+| `DownloadDbSweepHelper` | `DownloadDbSweepHelper.kt` | Serializes Kotlin SQLite access (`grablyticDbGate`, `busy_timeout`, bounded retry) for boot/timeout sweeps (`SWEEP_DEFERRED` on lock exhaustion) |
+| `DownloadPathGuard` | `DownloadPathGuard.kt` | Validates `intent/open_file` paths stay inside the configured download folder before `FileProvider` sharing (`SEC-004`) |
+| `ObservedSourcesPollWorker` | `ObservedSourcesPollWorker.kt` | WorkManager `CoroutineWorker` for `observed-sources-poll`. Runs periodic checks, two-tier poll (`AtomFeed` + `YouTubeFeedUrl` first, Chaquopy fallback second), checks schema v8 `seen_source_videos`, and queues unseen videos |
+| `QueueReminderWorker` | `QueueReminderWorker.kt` | WorkManager worker reminding about saved offline links |
+| `AtomFeed` / `YouTubeFeedUrl` | `AtomFeed.kt`, `YouTubeFeedUrl.kt` | Bounded Atom XML parser (`SEC-003`) and strict YouTube feed URL builder (`SEC-002`) |
 
 > Binary updates ride **app updates**: downloaded files can't execute on
 > targetSdk > 28, so silent in-app binary updating is impossible on Android.
@@ -332,11 +357,13 @@ Log lines interleaved on stdout:
 | `formats/get` | F → P | List available streams for URL |
 | `playlist/info` | F → P | List playlist entries with metadata |
 | `search/query` | F → P | Search YouTube/SoundCloud queries via yt-dlp search extractors |
-| `resume/scan` | F → P | Scan cache dir for .part files |
+| `resume/scan` | F → P | Scan configured cache and download directories (up to 4 subfolder levels) for `.part` files, recovering URLs from `.info.json` and reporting `attempts`, `exhausted`, `total`, and `truncated` |
 | `resume/report` | F → P | Record whether a resume attempt succeeded: success clears the strike count, failure increments a per-file strike count, and three strikes mark the candidate `exhausted` |
 | `schedule/sync` | F → K | Synchronize WorkManager periodic polling constraints and interval |
 | `engine/update_check` | F → P | Force re-check binaries from CDN |
 | `engine/set_update_channel` | F → P | Set stable/nightly/master channel |
+
+(Platform-only channels in `EngineMethods` / `MainActivity.kt` such as `intent/*`, `log/export_to_downloads`, `system/*`, `queue_reminder/sync`, and `notification/*` are handled in Kotlin and desktop Dart without entering `contract.METHODS`.)
 
 ## Python Engine: 23 Modules + Entry Point
 
@@ -354,7 +381,7 @@ Log lines interleaved on stdout:
 | `playlist` | `engine/grablytic_engine/playlist.py` | `get_playlist_info()`, flat-extract playlist entries with generator guards, expanded video IDs, deleted-entry marking, storage sanitization. |
 | `search` | `engine/grablytic_engine/search.py` | `search()`, flat-extract YouTube (`ytsearch{N}:`) and SoundCloud (`scsearch{N}:`) results via yt-dlp search extractors with entry normalization and error classification. |
 | `bootstrap` | `engine/grablytic_engine/bootstrap.py` | CDN manifest fetch, SHA-256-or-fail, Zip/Tar-Slip-hardened extraction, parallel ffmpeg/aria2c/deno fetch, uv venv + yt-dlp install (desktop), Android fail-closed + bundled-jniLibs fallback with live `--version` probes, QuickJS + Deno detection. |
-| `resume` | `engine/grablytic_engine/resume.py` | `scan_resume_candidates()`, scans cache dir for .part files, checks age vs 24h expiry, recovers URL from .info.json metadata, sanitizes storage paths. |
+| `resume` | `engine/grablytic_engine/resume.py` | `scan_resume_candidates()` + `report_resume_attempt()`: bounded depth-4 scan for `.part` files, 24h expiry, `.info.json` URL recovery (2 MiB cap), companion `.part.aria2` flag, strike counts (`exhausted` at 3), and path containment |
 | `scheduler_check` | `engine/grablytic_engine/scheduler_check.py` | Pure helper functions (`parse_atom_feed_entries`, `filter_unseen_videos`) for lightweight YouTube Atom RSS XML feed parsing and video deduplication without heavy extractor overhead. |
 | `po_token` | `engine/grablytic_engine/po_token.py` | Allowlisted JS (`verify_js_code`), `detect_js_runtime()` (paths module first), QuickJS-context + Deno-subprocess generation. |
 | `logger` | `engine/grablytic_engine/logger.py` | 5-level structured logger, daily rotation, IPC queue forwarding, thread-local context, trace timing, exception logging with tracebacks. |
@@ -423,12 +450,10 @@ The desktop IPC entry point (`python -m grablytic_engine`):
 
 ## JS Runtime & YouTube Bypass
 
-YouTube requires a JS runtime (yt-dlp 2025.11.12+). Priority: **deno >
-node > quickjs**, resolved by `_configure_js_runtime()` with absolute paths:
+YouTube requires a JS runtime (yt-dlp 2025.11.12+). `_configure_js_runtime()` resolves absolute executable paths (`isfile + X_OK`):
 
-- Android: bundled `libdeno.so` (via `BinaryPackageManager` → `deno_path`)
-  wins; QuickJS binding is the lightweight fallback.
-- Desktop: bootstrapped Deno binary (SHA-256 gated) or system `deno`/`node`.
+- Android: checks `node` first (`libnode.so`, clean Bionic linkage) and then `deno` (`libdeno.so`). Single-runtime `-deno` APKs bundle Deno only; `python-quickjs` has no Android wheel.
+- Desktop: prefers `deno` (bootstrapped, SHA-256 gated), then `qjs` on `PATH`, then `node`.
 - `remote_components = ["ejs:github"]` set only when a JS runtime is
   actually configured (never on the no-runtime path), so challenge scripts
   stay fresh without app updates without pointless unfetchable requests.
@@ -446,12 +471,12 @@ Full research: `docs/JS_RUNTIMES_ANDROID_RESEARCH.md`.
 ```
 Flutter: AppLogger (buffered, 30 s worker, ERROR/FATAL instant flush)
    → app_logs.txt mirror + LogBuffer (5K circular) → LiveLogView
-   → GithubReporter (search dedup) → auto-filed issues
+   → CrashReports + GithubReporter → local <app>/reports/*.json → user-submitted prefilled GitHub issue URL (API post only if code injects an explicit token)
    → observers: navigation / Riverpod / engine tracing
 
 Python: EngineLogger (5 levels, rotation, thread-local ctx)
    → server_logs.log (RotatingFileHandler) + IPC queue ({"type":"log"})
-   → traced_request middleware → github_notifier (dedup)
+   → traced_request middleware → github_notifier (dev/CLI only, gated on GRABLYTIC_AUTO_REPORT=1 + GITHUB_TOKEN)
 ```
 
 View live: **Settings → Diagnostics & Logs → Live Stream** (level/tag/search/
@@ -483,13 +508,13 @@ accessibility one: it asserts that screens build and paint without errors.
 ## Test Coverage
 
 ```
-test/                              105 test files
-├── core/                          engine bridge, logger, crash queue, utils
+test/                              Flutter widget and unit suites
+├── core/                          engine bridge, logger, crash queue, db, utils
 ├── features/                      one folder per screen or widget
 ├── providers/                     queue, resume, settings, downloads
 └── performance/                   frame-rate and platform matrix audits
 
-engine/tests/                      62 files, 844 tests
+engine/tests/                      Python engine pytest suite
 ├── test_config.py                defaults and merge behaviour
 ├── test_downloader.py            cancel, VPN hints, filesize, finished contract
 ├── test_errors.py                error classification and edge cases
@@ -522,22 +547,18 @@ than requiring the string to be nothing but a version.
 ### GitHub Actions
 
 **Build workflow** (`build.yml`):
-- Manual trigger (`workflow_dispatch`)
+- Manual trigger (`workflow_dispatch`, also called by `nightly.yml` with `publish_to_release: false`)
+- **Preflight**: `release-preflight` binds `TAG` from `pubspec.yaml` to `github.sha` (`tool/validate_release_run.py`) and verifies the curated `docs/CHANGELOG.md` entry (`tool/extract_release_notes.py`) before building
 - **Android matrix** (parallel builds on `ubuntu-latest`):
-  - ARM64-v8a + Deno APK (`grablytic-v<ver>-arm64-deno.apk`, recommended default for modern 64-bit phones)
-  - ARM64-v8a + Node.js APK (`grablytic-v<ver>-arm64-node.apk`, smaller download for 64-bit phones)
-  - ARMeabi-v7a + Node.js APK (`grablytic-v<ver>-armv7-node.apk`, budget & low-end 32-bit phones like Samsung Galaxy A04e)
-  - x86_64 + Deno APK (`grablytic-v<ver>-x86_64-deno.apk`, 64-bit emulators & Chromebooks)
-  - x86_64 + Node.js APK (`grablytic-v<ver>-x86_64-node.apk`, lightweight 64-bit emulator build)
-  - Universal APK (`grablytic-v<ver>-universal.apk`, multi-ABI fallback covering ARMv7, ARM64, and x86_64 with both runtimes)
-- **Linux matrix** (`ubuntu-latest` for x64, `ubuntu-24.04-arm` for arm64):
-  - Debian packages (`.deb` via `dpkg-deb`)
-  - RedHat / openSUSE packages (`.rpm` via `alien`)
-  - Arch Linux packages (`.pkg.tar.zst` via `zstd`)
-  - Portable release tarballs (`.tar.gz`)
-  - Python engine bundled directly alongside each release
-- **Windows** (`windows-latest`):
-  - 64-bit portable release zip (`grablytic-windows-x64.zip`) + release bundle with Python engine included
+  - ARM64-v8a + Deno APK (`grablytic-v<ver>-arm64-deno.apk`)
+  - ARM64-v8a + Node.js APK (`grablytic-v<ver>-arm64-node.apk`)
+  - ARMeabi-v7a + Node.js APK (`grablytic-v<ver>-armv7-node.apk`)
+  - x86_64 + Deno APK (`grablytic-v<ver>-x86_64-deno.apk`)
+  - x86_64 + Node.js APK (`grablytic-v<ver>-x86_64-node.apk`)
+  - Universal APK (`grablytic-v<ver>-universal.apk`)
+- **Linux matrix** (`ubuntu-latest` for x64, `ubuntu-24.04-arm` for arm64): `.deb`, `.rpm` (`alien`), `.pkg.tar.zst`, `.tar.gz`
+- **Windows** (`windows-latest`): `grablytic-windows-x64.zip` + release bundle
+- **Signing and draft promotion**: `publish-release` validates all 15 payloads, generates `SHA256SUMS`, signs and verifies all 16 files with Cosign (`v3.1.6`, `.sigstore.json`), uploads into a private draft release, verifies every draft asset, and promotes publicly with the curated changelog body
 
 **Verification workflow** (`verify.yml`): runs on every push and PR. The job
 table lives in [building.md](building.md#verification-verifyyml) and
@@ -545,10 +566,13 @@ table lives in [building.md](building.md#verification-verifyyml) and
 workflow, so this page links to it instead of keeping a second copy. The same
 test keeps the IPC table above in step with `contract.METHODS`.
 
-**Publish** (`publish-release.yml`): attaches `SHA256SUMS` and keyless cosign
-bundles to an existing release, verified before upload. `nightly.yml` builds
-the rolling nightly tag, and the two `winget-*` workflows maintain the Windows
-package manifests.
+**Publish** (`publish-release.yml`): recovery/re-publish workflow for an
+existing git tag. Validates `tag_name` (`TAG_SHA`) and verifies both explicit
+and auto-selected `run_id` builds against `build.yml`, repository, success
+conclusion, `TAG_SHA`, and GitHub Actions artifact digests before generating
+`SHA256SUMS`, Cosign `.sigstore.json` signatures, curated release notes, and
+draft-first promotion. `nightly.yml` builds the rolling `nightly` prerelease,
+and `winget-create.yml` maintains Windows package manifests on manual trigger.
 
 ### Binary Distribution
 
@@ -561,10 +585,10 @@ package manifests.
 
 ### Desktop Virtual Environment
 
-- `.venv` at `engine/.venv/` or project root `.venv/` auto-detected by `DesktopEngineService`
-- Falls back to system `python3` if no venv found
+- `.venv` next to the app executable or inside `_dataDir` is auto-detected by `DesktopEngineService` (`GRABLYTIC_PYTHON` in debug builds)
+- Falls back to system `python` / `python3` if no venv is found
 - `PYTHONPATH` extended with `engine/` directory for module discovery in development
-- Production bundles include the `grablytic_engine` directory as a resource
+- Production bundles include the `grablytic_engine` directory alongside the binary
 
 ## Performance
 

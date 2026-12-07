@@ -8,7 +8,12 @@ import 'package:grablytic/core/engine/mock_engine_service.dart';
 import 'package:grablytic/providers/resume_provider.dart';
 import 'package:grablytic/providers/settings_provider.dart';
 
-ResumeCandidate _c({String? url = 'https://x.test/v', bool expired = false}) =>
+ResumeCandidate _c({
+  String? url = 'https://x.test/v',
+  bool expired = false,
+  int attempts = 0,
+  bool exhausted = false,
+}) =>
     ResumeCandidate(
       filename: 'video.f308.webm.part',
       filepath: '/tmp/video.f308.webm.part',
@@ -16,6 +21,8 @@ ResumeCandidate _c({String? url = 'https://x.test/v', bool expired = false}) =>
       ageSeconds: 60,
       likelyUrl: url,
       expired: expired,
+      attempts: attempts,
+      exhausted: exhausted,
     );
 
 Future<ResumeNotifier> _notifierWith(
@@ -63,6 +70,14 @@ void main() {
       expect(url, isNull);
       expect(n.state.value, hasLength(1));
     });
+
+    test('RED: exhausted candidate returns null and keeps list', () async {
+      final cand = _c(attempts: 3, exhausted: true);
+      final n = await _notifierWith([cand]);
+      final url = await n.resumeDownload(cand);
+      expect(url, isNull);
+      expect(n.state.value, hasLength(1));
+    });
   });
 
   group('ResumeNotifier dismiss/deleteFileOnly (BRUTAL-6 info.json)', () {
@@ -90,28 +105,111 @@ void main() {
     test('RED: dismiss deletes sibling info.json when .part appears mid-name',
         () async {
       final dir = await seedMidPartFiles();
-      final n = await _notifierWith([midPart(dir.path)],
-          resolveCacheDir: () async => dir.path);
-      await n.dismiss(midPart(dir.path));
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final mock = MockEngineService();
+      final container = ProviderContainer(overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        engineProvider.overrideWith((ref) => mock),
+        resumeProvider.overrideWith((ref) => ResumeNotifier(
+              ref,
+              resolveCacheDir: () async => dir.path,
+            )),
+      ]);
+      addTearDown(container.dispose);
+      final n = container.read(resumeProvider.notifier);
+      await Future<void>.delayed(Duration.zero);
+      final cand = midPart(dir.path);
+      n.state = AsyncValue.data([cand]);
+      await n.dismiss(cand);
       expect(File('${dir.path}/my.part.video.f137.part').existsSync(), isFalse);
       expect(File('${dir.path}/my.part.video.f137.info.json').existsSync(),
           isFalse);
       expect(n.state.value, isEmpty);
+      expect(mock.reportedAttempts, hasLength(1));
+      expect(mock.reportedAttempts.single['filepath'], cand.filepath);
+      expect(mock.reportedAttempts.single['success'], isTrue);
     });
 
     test('RED: deleteFileOnly deletes sibling info.json when .part appears mid-name',
         () async {
       final dir = await seedMidPartFiles();
-      final n = await _notifierWith([midPart(dir.path)],
-          resolveCacheDir: () async => dir.path);
-      await n.deleteFileOnly(midPart(dir.path));
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final mock = MockEngineService();
+      final container = ProviderContainer(overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        engineProvider.overrideWith((ref) => mock),
+        resumeProvider.overrideWith((ref) => ResumeNotifier(
+              ref,
+              resolveCacheDir: () async => dir.path,
+            )),
+      ]);
+      addTearDown(container.dispose);
+      final n = container.read(resumeProvider.notifier);
+      await Future<void>.delayed(Duration.zero);
+      final cand = midPart(dir.path);
+      n.state = AsyncValue.data([cand]);
+      await n.deleteFileOnly(cand);
       expect(File('${dir.path}/my.part.video.f137.part').existsSync(), isFalse);
       expect(File('${dir.path}/my.part.video.f137.info.json').existsSync(),
           isFalse);
+      expect(mock.reportedAttempts, hasLength(1));
+      expect(mock.reportedAttempts.single['filepath'], cand.filepath);
+      expect(mock.reportedAttempts.single['success'], isTrue);
+    });
+
+    test('dismiss removes companion .part.aria2 and <base>.ytdl sidecars',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('resume-aria2-ytdl');
+      addTearDown(() async {
+        try {
+          await dir.delete(recursive: true);
+        } catch (_) {}
+      });
+      await File('${dir.path}/clip.mp4.part').writeAsString('x');
+      await File('${dir.path}/clip.mp4.part.aria2').writeAsString('ctl');
+      await File('${dir.path}/clip.mp4.ytdl').writeAsString('{}');
+      await File('${dir.path}/clip.mp4.info.json').writeAsString('{}');
+      final cand = ResumeCandidate(
+        filename: 'clip.mp4.part',
+        filepath: '${dir.path}/clip.mp4.part',
+        sizeBytes: 1,
+        ageSeconds: 30,
+        likelyUrl: 'https://x.test/clip',
+        expired: false,
+        hasAria2Control: true,
+      );
+      final n = await _notifierWith([cand], resolveCacheDir: () async => dir.path);
+      await n.dismiss(cand);
+      expect(File('${dir.path}/clip.mp4.part').existsSync(), isFalse);
+      expect(File('${dir.path}/clip.mp4.part.aria2').existsSync(), isFalse);
+      expect(File('${dir.path}/clip.mp4.ytdl').existsSync(), isFalse);
+      expect(File('${dir.path}/clip.mp4.info.json').existsSync(), isFalse);
     });
   });
 
   group('ResumeCandidate.fromJson trust boundary sanitization', () {
+    test('parses attempts, exhausted, and has_aria2_control fields', () {
+      final res = ResumeCandidate.fromJson({
+        'filename': 'flaky.mp4.part',
+        'filepath': '/tmp/flaky.mp4.part',
+        'attempts': 3,
+        'exhausted': true,
+        'has_aria2_control': true,
+      });
+      expect(res, isNotNull);
+      expect(res!.attempts, 3);
+      expect(res.exhausted, isTrue);
+      expect(res.hasAria2Control, isTrue);
+
+      final inferred = ResumeCandidate.fromJson({
+        'filename': 'flaky2.mp4.part',
+        'filepath': '/tmp/flaky2.mp4.part',
+        'attempts': 4,
+      });
+      expect(inferred!.exhausted, isTrue);
+    });
     test('RED: rejects path traversal (../../evil.part)', () {
       final res = ResumeCandidate.fromJson({
         'filename': 'evil.part',
@@ -182,9 +280,12 @@ void main() {
         likelyUrl: 'https://x.test/v',
         expired: false,
       );
+      n.state = AsyncValue.data([cand]);
 
-      await n.dismiss(cand);
+      final ok = await n.dismiss(cand);
+      expect(ok, isFalse);
       expect(sensitiveFile.existsSync(), isTrue);
+      expect(n.state.value, hasLength(1));
     });
 
     test('RED: sidecar traversal does not delete outside allowed directory', () async {

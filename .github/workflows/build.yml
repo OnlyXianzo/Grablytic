@@ -40,9 +40,57 @@ jobs:
     name: Verify (gate)
     uses: ./.github/workflows/verify.yml
 
+  release-preflight:
+    name: Release Preflight (tag & changelog)
+    if: ${{ inputs.publish_to_release != false }}
+    needs: [verify]
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.preflight.outputs.tag }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Verify ref policy, tag binding, curated changelog, and release state
+        id: preflight
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ github.sha }}
+          EVENT_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$EVENT_REF" | grep -Eq '^refs/(heads/main|tags/v[0-9]+\.[0-9]+\.[0-9]+)$'; then
+            echo "::error::Releases must run from refs/heads/main or a version tag, got $EVENT_REF"
+            exit 1
+          fi
+          V=$(grep '^version:' pubspec.yaml | awk '{print $2}')
+          TAG="v${V%%+*}"
+          echo "Checking release readiness for $TAG at $BUILD_SHA"
+          python3 tool/validate_release_run.py check-tag --tag "$TAG" --sha "$BUILD_SHA"
+          python3 tool/extract_release_notes.py "$TAG" --changelog docs/CHANGELOG.md --output "$RUNNER_TEMP/release_notes_check.md"
+          python3 - "$REPO" "$TAG" <<'PY'
+          import json, subprocess, sys
+          from tool.validate_release_run import classify_existing_releases
+          repo, tag = sys.argv[1], sys.argv[2]
+          proc = subprocess.run(
+              ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"],
+              capture_output=True, text=True, check=True,
+          )
+          releases = [r for page in json.loads(proc.stdout or "[]") if isinstance(page, list) for r in page]
+          classify_existing_releases(releases, tag)
+          print(f"Preflight passed for {tag}")
+          PY
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
   android:
     name: Build Android (${{ matrix.variant }})
-    needs: [verify]
+    needs: [verify, release-preflight]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.release-preflight.result == 'success' || needs.release-preflight.result == 'skipped') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -105,6 +153,7 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
+          flutter-version: "3.47.7"
 
       # The values come from `env:`, so the shell sees data (#121). `printf '%s'`
       # keeps a trailing newline out of the base64 payload and decodes a paste
@@ -155,9 +204,11 @@ jobs:
             ${{ matrix.jsruntime_arg }}
 
       - name: Prepare APK output
+        env:
+          ASSET_SUFFIX: ${{ inputs.asset_suffix }}
         run: |
           mkdir -p dist/android
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/android/grablytic-v${GRABLYTIC_RELEASE_VERSION}${{ inputs.asset_suffix }}-${{ matrix.variant }}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/android/grablytic-v${GRABLYTIC_RELEASE_VERSION}${ASSET_SUFFIX}-${{ matrix.variant }}.apk"
 
       - name: Upload Android Artifact (${{ matrix.variant }})
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -167,7 +218,8 @@ jobs:
 
   linux:
     name: Build Linux (${{ matrix.arch }} - deb, rpm, arch, tar.gz)
-    needs: [verify]
+    needs: [verify, release-preflight]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.release-preflight.result == 'success' || needs.release-preflight.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -212,7 +264,7 @@ jobs:
       - name: Set up Flutter (Linux ARM64)
         if: matrix.arch == 'arm64'
         run: |
-          git clone --depth 1 -b stable https://github.com/flutter/flutter.git $HOME/flutter
+          git clone --depth 1 -b 3.47.7 https://github.com/flutter/flutter.git $HOME/flutter
           git config --global --add safe.directory "$HOME/flutter"
           echo "$HOME/flutter/bin" >> $GITHUB_PATH
           $HOME/flutter/bin/flutter precache --linux
@@ -222,6 +274,7 @@ jobs:
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
+          flutter-version: "3.47.7"
 
       - run: flutter pub get
 
@@ -252,9 +305,11 @@ jobs:
           cp -r engine/grablytic_engine "$BUNDLE_DIR/"
 
       - name: Package Tarball (.tar.gz)
+        env:
+          ASSET_SUFFIX: ${{ inputs.asset_suffix }}
         run: |
           mkdir -p dist/linux
-          tar -czvf "dist/linux/grablytic-${GRABLYTIC_RELEASE_VERSION}${{ inputs.asset_suffix }}-linux-${{ matrix.arch }}.tar.gz" -C "$BUNDLE_DIR" .
+          tar -czvf "dist/linux/grablytic-${GRABLYTIC_RELEASE_VERSION}${ASSET_SUFFIX}-linux-${{ matrix.arch }}.tar.gz" -C "$BUNDLE_DIR" .
 
       - name: Package Debian (.deb)
         run: |
@@ -319,6 +374,8 @@ jobs:
           fi
 
       - name: Package Arch Linux (.pkg.tar.zst)
+        env:
+          ASSET_SUFFIX: ${{ inputs.asset_suffix }}
         run: |
           mkdir -p pkg_arch/opt/grablytic
           mkdir -p pkg_arch/usr/bin
@@ -350,7 +407,7 @@ jobs:
           depend = aria2
           EOF
 
-          tar --zstd -cf "dist/linux/grablytic-${GRABLYTIC_RELEASE_VERSION}${{ inputs.asset_suffix }}-1-${{ matrix.arch_arch }}.pkg.tar.zst" -C pkg_arch .PKGINFO opt usr
+          tar --zstd -cf "dist/linux/grablytic-${GRABLYTIC_RELEASE_VERSION}${ASSET_SUFFIX}-1-${{ matrix.arch_arch }}.pkg.tar.zst" -C pkg_arch .PKGINFO opt usr
 
       - name: Upload Linux Packages (${{ matrix.arch }})
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -360,7 +417,8 @@ jobs:
 
   windows:
     name: Build Windows App (x64)
-    needs: [verify]
+    needs: [verify, release-preflight]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.release-preflight.result == 'success' || needs.release-preflight.result == 'skipped') }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -379,6 +437,7 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
+          flutter-version: "3.47.7"
 
       - run: flutter pub get
 
@@ -400,9 +459,11 @@ jobs:
         run: xcopy /E /I engine\grablytic_engine build\windows\x64\runner\Release\grablytic_engine
 
       - name: Package Windows ZIP
+        env:
+          ASSET_SUFFIX: ${{ inputs.asset_suffix }}
         run: |
           mkdir dist\windows
-          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath "dist\windows\grablytic-windows-x64${{ inputs.asset_suffix }}.zip"
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath "dist\windows\grablytic-windows-x64$env:ASSET_SUFFIX.zip"
 
       - name: Upload Windows Portable Zip
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -419,43 +480,115 @@ jobs:
   publish-release:
     name: Publish Release Assets
     # Skipped when reused by nightly (which publishes to the rolling tag
-    # itself). `!= false` keeps manual dispatch behavior unchanged, since
-    # workflow_dispatch runs carry no workflow_call inputs.
+    # itself). `!= false` runs on manual dispatch unless opted out.
     if: ${{ inputs.publish_to_release != false }}
-    needs: [android, linux, windows]
+    needs: [release-preflight, android, linux, windows]
+    concurrency:
+      group: publish-release-${{ needs.release-preflight.outputs.tag || github.ref_name }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Download all build artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: build-artifacts
 
-      - name: Stage and upload release assets
+      - name: Stage payloads and extract curated changelog
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
           V=$(grep '^version:' pubspec.yaml | awk '{print $2}')
-          TAG="v${V%%+*}"
-          echo "Target tag: $TAG"
+          VER="${V%%+*}"
+          TAG="v${VER}"
+          echo "Target tag: $TAG (commit $BUILD_SHA)"
+
+          python3 tool/validate_release_run.py check-tag --tag "$TAG" --sha "$BUILD_SHA"
+          python3 tool/extract_release_notes.py "$TAG" --changelog docs/CHANGELOG.md --output release_notes.md
 
           mkdir -p release_assets
-          find build-artifacts -type f \( -name "*.apk" -o -name "*.deb" -o -name "*.rpm" -o -name "*.pkg.tar.zst" -o -name "*.tar.gz" -o -name "*.zip" \) | while read -r file; do
+          find build-artifacts -maxdepth 2 -type f \( -name "*.apk" -o -name "*.deb" -o -name "*.rpm" -o -name "*.pkg.tar.zst" -o -name "*.tar.gz" -o -name "*.zip" \) | while read -r file; do
             fname=$(basename "$file")
             echo "Staging asset: $fname from $file"
             cp "$file" "release_assets/$fname"
           done
 
-          echo "=== Release Assets ==="
+          python3 tool/validate_release_run.py verify-payloads --dir release_assets --version "$VER"
+          echo "=== Staged Payloads ==="
           ls -lh release_assets/
 
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" release_assets/* --title "Grablytic $TAG" --generate-notes --latest
-          else
-            gh release upload "$TAG" release_assets/* --clobber
-            gh release edit "$TAG" --latest --prerelease=false
-          fi
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          rm -f release_assets/SHA256SUMS
+          ( cd release_assets && LC_ALL=C sha256sum -- * > SHA256SUMS && sha256sum -c SHA256SUMS )
+          echo "=== SHA256SUMS ==="
+          cat release_assets/SHA256SUMS
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.6'
+
+      - name: Sign release assets (keyless OIDC)
+        run: |
+          set -euo pipefail
+          for asset in release_assets/*; do
+            [ -f "$asset" ] || continue
+            case "$asset" in
+              *.sigstore|*.sigstore.json) continue ;;
+            esac
+            echo "Signing: $asset"
+            cosign sign-blob --yes --bundle "$asset.sigstore.json" "$asset"
+          done
+          ls -lh release_assets/*.sigstore.json
+
+      - name: Verify checksums and signatures (fail closed)
+        env:
+          REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ( cd release_assets && sha256sum -c SHA256SUMS )
+          REPO_ESCAPED=$(printf '%s' "$REPO" | sed 's/[.[\*^$+?(){}|\\]/\\&/g')
+          IDENTITY_RE="^https://github\\.com/${REPO_ESCAPED}/\\.github/workflows/build\\.yml@refs/(heads/main|tags/v[0-9]+\\.[0-9]+\\.[0-9]+)$"
+          for asset in release_assets/*; do
+            [ -f "$asset" ] || continue
+            case "$asset" in
+              *.sigstore|*.sigstore.json) continue ;;
+            esac
+            [ -f "$asset.sigstore.json" ] || { echo "MISSING bundle for $asset"; exit 1; }
+            cosign verify-blob \
+              --bundle "$asset.sigstore.json" \
+              --certificate-identity-regexp "$IDENTITY_RE" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              --certificate-github-workflow-repository "$REPO" \
+              --certificate-github-workflow-sha "$BUILD_SHA" \
+              "$asset"
+          done
+          echo "All checksums and Sigstore signatures verified."
+
+      - name: Stage verified draft release and promote atomically
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BUILD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          V=$(grep '^version:' pubspec.yaml | awk '{print $2}')
+          TAG="v${V%%+*}"
+          python3 tool/validate_release_run.py publish-draft \
+            --repo "$REPO" \
+            --tag "$TAG" \
+            --sha "$BUILD_SHA" \
+            --assets-dir release_assets \
+            --notes-file release_notes.md
 

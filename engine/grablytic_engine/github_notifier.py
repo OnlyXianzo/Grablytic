@@ -318,7 +318,7 @@ def create_issue(
         tok,
         {
             "title": redact_text(title),
-            "body": body,
+            "body": redact_text(body),
             "labels": labels or ["bug"],
         },
         timeout=20,
@@ -331,10 +331,12 @@ def create_issue(
 
 
 def env_specs() -> dict[str, str]:
+    """Collect anonymized Python, OS, and yt-dlp runtime versions."""
     try:
         import yt_dlp  # type: ignore
 
-        ytdlp_v = getattr(yt_dlp, "version", "?")
+        ver_mod = getattr(yt_dlp, "version", None)
+        ytdlp_v = getattr(ver_mod, "__version__", None) or str(ver_mod or "?")
     except Exception:
         ytdlp_v = "not-installed"
     return {
@@ -354,11 +356,15 @@ def build_body(
     log_tail: str = "",
     stack: str = "",
     context: dict | None = None,
-    app_version: str = "0.0.1-beta+1",
+    app_version: str | None = None,
 ) -> str:
+    """Format and redact a structured Markdown body for an automated issue."""
     # EVERY free-text field is redacted HERE, at the single point all
     # payloads pass through. A new caller cannot forget to redact.
     specs = env_specs()
+    resolved_version = (
+        app_version or os.environ.get("GRABLYTIC_APP_VERSION") or "unknown"
+    )
     summary = redact_text(summary)
     repro = redact_text(repro)
     expected = redact_text(expected)
@@ -386,7 +392,7 @@ def build_body(
 ### Platform
 - OS: {specs["os"]}
 - Python: {specs["python"]} · yt-dlp: {specs["yt_dlp"]}
-- App version: {app_version}
+- App version: {resolved_version}
 
 ### Additional context
 {ctx_lines}

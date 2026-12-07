@@ -13,14 +13,18 @@ import 'package:path/path.dart' as p;
 
 class _MultiDirMockEngine extends MockEngineService {
   final Map<String, List<Map<String, dynamic>>> dirCandidates = {};
+  final Map<String, Map<String, dynamic>> dirMeta = {};
+  final List<String> scannedDirs = [];
 
   @override
   Future<Map<String, dynamic>> scanResumeCandidates({required String cacheDir}) async {
+    scannedDirs.add(cacheDir);
     for (final entry in dirCandidates.entries) {
       if (p.canonicalize(entry.key) == p.canonicalize(cacheDir)) {
         return {
           'success': true,
           'candidates': entry.value,
+          ...?dirMeta[entry.key],
         };
       }
     }
@@ -163,6 +167,107 @@ void main() {
       // Active download must be filtered out
       expect(candidates, hasLength(1));
       expect(candidates.single.filepath, idleFile);
+    });
+
+    test('scan deduplicates symlinked directories and tracks truncation counts', () async {
+      final mockEngine = _MultiDirMockEngine();
+      final symlinkDir = Directory('${tempCache.parent.path}/symlink_${DateTime.now().microsecondsSinceEpoch}');
+      final link = Link(symlinkDir.path)..createSync(tempCache.path);
+      addTearDown(() async {
+        try {
+          await link.delete();
+        } catch (_) {}
+      });
+
+      final file = '${tempCache.path}/shared.mp4.part';
+      await File(file).writeAsString('data');
+      mockEngine.dirCandidates[tempCache.path] = [
+        {
+          'filename': 'shared.mp4.part',
+          'filepath': file,
+          'size_bytes': 4,
+          'age_seconds': 15,
+          'likely_url': 'https://x.test/shared',
+          'expired': false,
+        }
+      ];
+      mockEngine.dirMeta[tempCache.path] = {
+        'total': 75,
+        'truncated': true,
+      };
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        engineProvider.overrideWithValue(mockEngine),
+        downloadProvider.overrideWith((ref) => DownloadNotifier(mockEngine)),
+        resumeProvider.overrideWith((ref) => ResumeNotifier(
+              ref,
+              resolveCacheDir: () async => tempCache.path,
+              resolveDownloadDir: () async => link.path,
+            )),
+      ]);
+      addTearDown(container.dispose);
+
+      final notifier = container.read(resumeProvider.notifier);
+      await notifier.scan();
+
+      expect(mockEngine.scannedDirs, hasLength(1));
+      expect(notifier.state.value, hasLength(1));
+      expect(notifier.totalFound, 75);
+      expect(notifier.isTruncated, isTrue);
+
+      // Concurrent/duplicate dismiss must decrement totalFound only once.
+      await Future.wait([
+        notifier.dismiss(notifier.state.value!.single),
+        notifier.dismiss(notifier.state.value!.single),
+      ]);
+      expect(notifier.state.value, isEmpty);
+      expect(notifier.totalFound, 74);
+    });
+
+    test('nested overlapping dirs exclude duplicate candidates from totalFound',
+        () async {
+      final nestedCache = Directory('${tempDownload.path}/nested_cache')
+        ..createSync();
+      final sharedFile = '${nestedCache.path}/overlap.mp4.part';
+      await File(sharedFile).writeAsString('data');
+
+      final mockEngine = _MultiDirMockEngine();
+      final item = {
+        'filename': 'overlap.mp4.part',
+        'filepath': sharedFile,
+        'size_bytes': 4,
+        'age_seconds': 15,
+        'likely_url': 'https://x.test/overlap',
+        'expired': false,
+      };
+      mockEngine.dirCandidates[nestedCache.path] = [item];
+      mockEngine.dirMeta[nestedCache.path] = {'total': 1, 'truncated': false};
+      mockEngine.dirCandidates[tempDownload.path] = [item];
+      mockEngine.dirMeta[tempDownload.path] = {'total': 1, 'truncated': false};
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        engineProvider.overrideWithValue(mockEngine),
+        downloadProvider.overrideWith((ref) => DownloadNotifier(mockEngine)),
+        resumeProvider.overrideWith((ref) => ResumeNotifier(
+              ref,
+              resolveCacheDir: () async => nestedCache.path,
+              resolveDownloadDir: () async => tempDownload.path,
+            )),
+      ]);
+      addTearDown(container.dispose);
+
+      final notifier = container.read(resumeProvider.notifier);
+      await notifier.scan();
+
+      expect(notifier.state.value, hasLength(1));
+      expect(notifier.totalFound, 1);
+      expect(notifier.isTruncated, isFalse);
     });
   });
 }

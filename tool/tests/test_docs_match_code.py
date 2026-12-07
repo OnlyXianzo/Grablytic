@@ -128,3 +128,23 @@ def test_every_contract_method_has_an_ipc_table_row():
 def test_the_workflow_actually_has_jobs_to_check():
     # A regex that silently stops matching would make the two tests above pass.
     assert len(jobs()) >= 5
+
+
+BUILD_WORKFLOW = ROOT / ".github" / "workflows" / "build.yml"
+
+
+def build_android_variants() -> list[str]:
+    text = BUILD_WORKFLOW.read_text(encoding="utf-8")
+    return re.findall(r"^\s*-\s*variant:\s*([A-Za-z0-9_.-]+)\s*$", text, re.MULTILINE)
+
+
+def test_docs_cover_every_android_build_variant():
+    variants = build_android_variants()
+    assert len(variants) == 6, f"unexpected Android variant count: {variants}"
+    docs = building_docs()
+    readme_text = readme()
+    assert "Three release variants" not in docs
+    missing_docs = [v for v in variants if v not in docs]
+    missing_readme = [v for v in variants if v not in readme_text]
+    assert not missing_docs, f"docs/building.md misses Android variants: {missing_docs}"
+    assert not missing_readme, f"README.md misses Android variants: {missing_readme}"
