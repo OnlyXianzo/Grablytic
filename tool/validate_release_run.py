@@ -90,6 +90,19 @@ def _parse_semver(tag_name: str) -> tuple[int, int, int] | None:
     return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
 
 
+def _check_tag_affixes_and_tokens(tag: str, raw_tag: str) -> None:
+    """Reject illegal git tag prefixes, suffixes, and consecutive tokens."""
+    bad_syntax = (
+        tag.startswith(("-", "/")),
+        tag.endswith(("/", ".", ".lock")),
+        ".." in tag,
+        "@{" in tag,
+        "//" in tag,
+    )
+    if any(bad_syntax):
+        raise ValueError(f"Invalid git tag name: {raw_tag!r}")
+
+
 def validate_tag_name(tag_name: str) -> str:
     """Validate that `tag_name` is a safe single git tag name."""
     tag = tag_name.strip()
@@ -99,14 +112,7 @@ def validate_tag_name(tag_name: str) -> str:
         raise ValueError(f"Tag name contains control characters: {tag_name!r}")
     if BAD_TAG_CHARS_RE.search(tag):
         raise ValueError(f"Tag name contains forbidden characters: {tag_name!r}")
-    if (
-        tag.startswith(("-", "/"))
-        or tag.endswith(("/", ".", ".lock"))
-        or ".." in tag
-        or "@{" in tag
-        or "//" in tag
-    ):
-        raise ValueError(f"Invalid git tag name: {tag_name!r}")
+    _check_tag_affixes_and_tokens(tag, tag_name)
     return tag
 
 
@@ -163,6 +169,71 @@ def check_tag_matches_build_sha(
     return "matched"
 
 
+def _validate_run_origin(
+    run: dict[str, Any],
+    run_id: int,
+    expected_repo: str,
+    expected_workflow_id: int,
+    expected_workflow_path: str,
+) -> None:
+    """Ensure `run` belongs to the expected repo and canonical workflow file."""
+    repo_name = (run.get("repository") or {}).get("full_name")
+    if repo_name != expected_repo:
+        raise ValueError(
+            f"Run {run_id} belongs to {repo_name!r}, expected {expected_repo!r}."
+        )
+    head_repo = (run.get("head_repository") or {}).get("full_name")
+    if head_repo != expected_repo:
+        raise ValueError(
+            f"Run {run_id} head_repository is {head_repo!r}, "
+            f"expected {expected_repo!r}."
+        )
+    workflow_id = run.get("workflow_id")
+    if workflow_id != expected_workflow_id:
+        raise ValueError(
+            f"Run {run_id} workflow_id is {workflow_id!r}, "
+            f"expected {expected_workflow_id!r}."
+        )
+    run_path = run.get("path") or ""
+    if run_path != expected_workflow_path and not run_path.startswith(
+        f"{expected_workflow_path}@"
+    ):
+        raise ValueError(
+            f"Run {run_id} path is {run_path!r}, expected {expected_workflow_path!r}."
+        )
+
+
+def _validate_run_state_and_sha(
+    run: dict[str, Any],
+    run_id: int,
+    expected_sha: str,
+    allowed_events: tuple[str, ...],
+    allow_failed_conclusion: bool,
+) -> None:
+    """Verify event type, completion state, and checked-out commit SHA."""
+    event = run.get("event")
+    if event not in allowed_events:
+        raise ValueError(
+            f"Run {run_id} event {event!r} is not in allowed events {allowed_events!r}."
+        )
+    status = run.get("status")
+    conclusion = run.get("conclusion")
+    allowed = ("success", "failure") if allow_failed_conclusion else ("success",)
+    if status != "completed" or conclusion not in allowed:
+        raise ValueError(
+            f"Run {run_id} is not a completed successful run "
+            f"(status={status!r}, conclusion={conclusion!r})."
+        )
+    head_sha = (run.get("head_sha") or "").lower()
+    want_sha = expected_sha.strip().lower()
+    if not SHA40_RE.fullmatch(want_sha):
+        raise ValueError(f"Expected commit SHA is invalid: {expected_sha!r}")
+    if head_sha != want_sha:
+        raise ValueError(
+            f"Run {run_id} built commit {head_sha!r}, expected tag commit {want_sha!r}."
+        )
+
+
 def validate_workflow_run(
     run: dict[str, Any],
     *,
@@ -177,62 +248,40 @@ def validate_workflow_run(
     run_id = run.get("id")
     if not isinstance(run_id, int) or run_id <= 0:
         raise ValueError(f"Invalid workflow run payload id: {run_id!r}")
-
-    repo_name = (run.get("repository") or {}).get("full_name")
-    if repo_name != expected_repo:
-        raise ValueError(
-            f"Run {run_id} belongs to {repo_name!r}, expected {expected_repo!r}."
-        )
-
-    head_repo = (run.get("head_repository") or {}).get("full_name")
-    if head_repo != expected_repo:
-        raise ValueError(
-            f"Run {run_id} head_repository is {head_repo!r}, "
-            f"expected {expected_repo!r}."
-        )
-
-    workflow_id = run.get("workflow_id")
-    if workflow_id != expected_workflow_id:
-        raise ValueError(
-            f"Run {run_id} workflow_id is {workflow_id!r}, "
-            f"expected {expected_workflow_id!r}."
-        )
-
-    run_path = run.get("path") or ""
-    if run_path != expected_workflow_path and not run_path.startswith(
-        f"{expected_workflow_path}@"
-    ):
-        raise ValueError(
-            f"Run {run_id} path is {run_path!r}, expected {expected_workflow_path!r}."
-        )
-
-    event = run.get("event")
-    if event not in allowed_events:
-        raise ValueError(
-            f"Run {run_id} event {event!r} is not in allowed events {allowed_events!r}."
-        )
-
-    status = run.get("status")
-    conclusion = run.get("conclusion")
-    allowed_conclusions = (
-        ("success", "failure") if allow_failed_conclusion else ("success",)
+    _validate_run_origin(
+        run,
+        run_id,
+        expected_repo,
+        expected_workflow_id,
+        expected_workflow_path,
     )
-    if status != "completed" or conclusion not in allowed_conclusions:
+    _validate_run_state_and_sha(
+        run,
+        run_id,
+        expected_sha,
+        allowed_events,
+        allow_failed_conclusion,
+    )
+    return run
+
+
+def _classify_job_record(
+    job: dict[str, Any], run_id: int, publish_job_prefix: str
+) -> str:
+    """Validate one job record and classify its outcome for recovery."""
+    name = str(job.get("name") or "")
+    status = job.get("status")
+    conclusion = job.get("conclusion")
+    if name.startswith(publish_job_prefix):
+        if status == "completed" and conclusion in ("failure", "cancelled"):
+            return "publish_failed"
+        return "publish_ok"
+    if status != "completed" or conclusion != "success":
         raise ValueError(
-            f"Run {run_id} is not a completed successful run "
+            f"Run {run_id} upstream job {name!r} did not succeed "
             f"(status={status!r}, conclusion={conclusion!r})."
         )
-
-    head_sha = (run.get("head_sha") or "").lower()
-    want_sha = expected_sha.strip().lower()
-    if not SHA40_RE.fullmatch(want_sha):
-        raise ValueError(f"Expected commit SHA is invalid: {expected_sha!r}")
-    if head_sha != want_sha:
-        raise ValueError(
-            f"Run {run_id} built commit {head_sha!r}, expected tag commit {want_sha!r}."
-        )
-
-    return run
+    return "ok"
 
 
 def validate_publish_only_failure_jobs(
@@ -251,19 +300,11 @@ def validate_publish_only_failure_jobs(
     for job in jobs:
         if not isinstance(job, dict):
             continue
-        name = str(job.get("name") or "")
-        status = job.get("status")
-        conclusion = job.get("conclusion")
-        if name.startswith(publish_job_prefix):
-            if status == "completed" and conclusion in ("failure", "cancelled"):
-                saw_publish_failure = True
-            continue
-        seen_non_publish += 1
-        if status != "completed" or conclusion != "success":
-            raise ValueError(
-                f"Run {run_id} upstream job {name!r} did not succeed "
-                f"(status={status!r}, conclusion={conclusion!r})."
-            )
+        outcome = _classify_job_record(job, run_id, publish_job_prefix)
+        if outcome == "publish_failed":
+            saw_publish_failure = True
+        elif outcome == "ok":
+            seen_non_publish += 1
 
     if seen_non_publish == 0 or not saw_publish_failure:
         raise ValueError(
@@ -308,6 +349,29 @@ def select_latest_successful_run(
     )
 
 
+def _register_required_artifact(
+    artifact: dict[str, Any],
+    required_set: set[str],
+    by_name: dict[str, dict[str, Any]],
+) -> None:
+    """Validate one artifact metadata entry and record required items."""
+    name = artifact.get("name")
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"Artifact missing name: {artifact!r}")
+    if name not in required_set:
+        return
+    if name in by_name:
+        raise ValueError(f"Duplicate artifact name in run: {name!r}")
+    if artifact.get("expired") is True:
+        raise ValueError(f"Artifact {name!r} has expired.")
+    digest = (artifact.get("digest") or "").lower()
+    if not DIGEST_RE.fullmatch(digest):
+        raise ValueError(
+            f"Artifact {name!r} lacks a valid sha256 digest: {artifact.get('digest')!r}"
+        )
+    by_name[name] = artifact
+
+
 def validate_run_artifacts(
     artifacts_payload: dict[str, Any],
     *,
@@ -321,24 +385,8 @@ def validate_run_artifacts(
     required_set = set(required_names)
     by_name: dict[str, dict[str, Any]] = {}
     for artifact in artifacts:
-        if not isinstance(artifact, dict):
-            continue
-        name = artifact.get("name")
-        if not isinstance(name, str) or not name:
-            raise ValueError(f"Artifact missing name: {artifact!r}")
-        if name not in required_set:
-            continue
-        if name in by_name:
-            raise ValueError(f"Duplicate artifact name in run: {name!r}")
-        if artifact.get("expired") is True:
-            raise ValueError(f"Artifact {name!r} has expired.")
-        digest = (artifact.get("digest") or "").lower()
-        if not DIGEST_RE.fullmatch(digest):
-            raise ValueError(
-                f"Artifact {name!r} lacks a valid sha256 digest: "
-                f"{artifact.get('digest')!r}"
-            )
-        by_name[name] = artifact
+        if isinstance(artifact, dict):
+            _register_required_artifact(artifact, required_set, by_name)
 
     missing = [name for name in required_names if name not in by_name]
     if missing:
@@ -362,6 +410,33 @@ def _safe_zip_member_relpath(raw_name: str) -> str | None:
     return clean
 
 
+def _extract_safe_zip_member(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    dest_dir: Path,
+    root_real: str,
+) -> Path | None:
+    """Safely extract one regular archive member inside `dest_dir`."""
+    mode = (info.external_attr >> 16) & 0o170000
+    if mode == 0o120000:
+        raise ValueError(f"Refusing symlink in artifact zip: {info.filename!r}")
+    rel = _safe_zip_member_relpath(info.filename)
+    if rel is None:
+        return None
+    target = dest_dir.joinpath(*rel.split("/"))
+    target_parent_real = os.path.realpath(target.parent)
+    if (
+        target_parent_real != root_real
+        and os.path.commonpath([root_real, target_parent_real]) != root_real
+    ):
+        raise ValueError(f"Zip target escapes destination: {info.filename!r}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with zf.open(info, "r") as src, open(target, "wb") as dst:
+        for chunk in iter(lambda: src.read(1024 * 1024), b""):
+            dst.write(chunk)
+    return target
+
+
 def verify_and_extract_zip_file(
     zip_path: Path,
     *,
@@ -372,38 +447,18 @@ def verify_and_extract_zip_file(
     want = expected_digest.strip().lower()
     if not DIGEST_RE.fullmatch(want):
         raise ValueError(f"Invalid expected digest: {expected_digest!r}")
-    hasher = hashlib.sha256()
-    with open(zip_path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            hasher.update(chunk)
-    got = "sha256:" + hasher.hexdigest()
+    got = _sha256_digest(zip_path)
     if got != want:
         raise ValueError(f"Artifact zip digest mismatch: expected {want}, got {got}")
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     root_real = os.path.realpath(dest_dir)
     extracted: list[Path] = []
-
     with zipfile.ZipFile(zip_path) as zf:
         for info in zf.infolist():
-            mode = (info.external_attr >> 16) & 0o170000
-            if mode == 0o120000:
-                raise ValueError(f"Refusing symlink in artifact zip: {info.filename!r}")
-            rel = _safe_zip_member_relpath(info.filename)
-            if rel is None:
-                continue
-            target = dest_dir.joinpath(*rel.split("/"))
-            target_parent_real = os.path.realpath(target.parent)
-            if (
-                target_parent_real != root_real
-                and os.path.commonpath([root_real, target_parent_real]) != root_real
-            ):
-                raise ValueError(f"Zip target escapes destination: {info.filename!r}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info, "r") as src, open(target, "wb") as dst:
-                for chunk in iter(lambda: src.read(1024 * 1024), b""):
-                    dst.write(chunk)
-            extracted.append(target)
+            member = _extract_safe_zip_member(zf, info, dest_dir, root_real)
+            if member is not None:
+                extracted.append(member)
 
     if not extracted:
         raise ValueError(f"Artifact zip contained no files for {dest_dir}")
@@ -447,17 +502,13 @@ def compute_signed_release_digests(staged_dir: Path, version: str) -> dict[str, 
     return {p.name: _sha256_digest(p) for p in paths}
 
 
-def _validate_exact_files(
-    staged_dir: Path,
-    expected: tuple[str, ...],
-    *,
-    label: str,
+def _collect_expected_files(
+    staged_dir: Path, expected: tuple[str, ...], label: str
 ) -> list[Path]:
-    """Ensure `staged_dir` contains exact non-empty files matching `expected`."""
+    """Ensure every filename in `expected` exists and is non-empty in `staged_dir`."""
     missing: list[str] = []
     empty: list[str] = []
     paths: list[Path] = []
-
     for filename in expected:
         p = staged_dir / filename
         if not p.is_file():
@@ -466,19 +517,27 @@ def _validate_exact_files(
             empty.append(filename)
         else:
             paths.append(p)
-
     if missing or empty:
-        parts = []
-        if missing:
-            parts.append(f"missing={missing}")
+        parts = [f"missing={missing}"] if missing else []
         if empty:
             parts.append(f"empty={empty}")
         raise ValueError(f"Incomplete {label}: " + ", ".join(parts))
+    return paths
 
+
+def _validate_exact_files(
+    staged_dir: Path,
+    expected: tuple[str, ...],
+    *,
+    label: str,
+) -> list[Path]:
+    """Ensure `staged_dir` contains exact non-empty files matching `expected`."""
+    paths = _collect_expected_files(staged_dir, expected, label)
+    expected_set = set(expected)
     unexpected = sorted(
         p.name
         for p in staged_dir.iterdir()
-        if p.is_file() and p.name not in set(expected)
+        if p.is_file() and p.name not in expected_set
     )
     if unexpected:
         raise ValueError(f"Unexpected extra {label}: {unexpected}")
@@ -532,6 +591,48 @@ def should_mark_latest(releases: list[dict[str, Any]], tag_name: str) -> bool:
     return True
 
 
+def _extract_draft_asset_maps(
+    assets: list[Any],
+) -> tuple[dict[str, int], dict[str, str]]:
+    """Index draft release asset sizes and validated SHA-256 digests by name."""
+    actual_sizes: dict[str, int] = {}
+    actual_digests: dict[str, str] = {}
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        name = asset.get("name")
+        size = asset.get("size")
+        if isinstance(name, str) and isinstance(size, int):
+            actual_sizes[name] = size
+            digest = (asset.get("digest") or "").strip().lower()
+            if DIGEST_RE.fullmatch(digest):
+                actual_digests[name] = digest
+    return actual_sizes, actual_digests
+
+
+def _find_draft_mismatches(
+    actual_sizes: dict[str, int],
+    actual_digests: dict[str, str],
+    expected_sizes: dict[str, int],
+    expected_digests: dict[str, str],
+) -> tuple[list[str], list[str], list[str], list[str]]:
+    """Compare remote draft assets against expected sizes and SHA-256 digests."""
+    missing = sorted(name for name in expected_sizes if name not in actual_sizes)
+    unexpected = sorted(name for name in actual_sizes if name not in expected_sizes)
+    size_bad = sorted(
+        name
+        for name, want_size in expected_sizes.items()
+        if actual_sizes.get(name, want_size) != want_size
+    )
+    digest_bad = sorted(
+        name
+        for name, want_digest in expected_digests.items()
+        if name in actual_sizes
+        and actual_digests.get(name) != want_digest.strip().lower()
+    )
+    return missing, unexpected, size_bad, digest_bad
+
+
 def verify_draft_release_assets(
     release_payload: dict[str, Any],
     *,
@@ -547,36 +648,13 @@ def verify_draft_release_assets(
         raise ValueError(
             f"Draft release tag mismatch: got {got_tag!r}, expected {tag_name!r}"
         )
-
     assets = release_payload.get("assets")
     if not isinstance(assets, list):
         raise ValueError(f"Draft release for {tag_name} has invalid assets list.")
 
-    actual_sizes: dict[str, int] = {}
-    actual_digests: dict[str, str] = {}
-    for asset in assets:
-        if not isinstance(asset, dict):
-            continue
-        name = asset.get("name")
-        size = asset.get("size")
-        digest = (asset.get("digest") or "").strip().lower()
-        if isinstance(name, str) and isinstance(size, int):
-            actual_sizes[name] = size
-            if DIGEST_RE.fullmatch(digest):
-                actual_digests[name] = digest
-
-    missing = sorted(name for name in expected_sizes if name not in actual_sizes)
-    unexpected = sorted(name for name in actual_sizes if name not in expected_sizes)
-    size_bad = sorted(
-        name
-        for name, want_size in expected_sizes.items()
-        if name in actual_sizes and actual_sizes[name] != want_size
-    )
-    digest_bad = sorted(
-        name
-        for name, want_digest in expected_digests.items()
-        if name in actual_sizes
-        and actual_digests.get(name) != want_digest.strip().lower()
+    actual_sizes, actual_digests = _extract_draft_asset_maps(assets)
+    missing, unexpected, size_bad, digest_bad = _find_draft_mismatches(
+        actual_sizes, actual_digests, expected_sizes, expected_digests
     )
     if missing or unexpected or size_bad or digest_bad:
         raise ValueError(

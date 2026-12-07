@@ -109,9 +109,16 @@ def test_no_secret_is_interpolated_into_a_shell_script():
     )
 
 
-def test_release_workflows_do_not_publish_unsigned_or_generated_notes():
-    import yaml
+def _job_block(text: str, job_id: str) -> str:
+    marker = f"\n  {job_id}:\n"
+    start = text.find(marker)
+    assert start != -1, f"missing job {job_id!r}"
+    rest = text[start + len(marker) :]
+    match = re.search(r"\n  [a-zA-Z0-9_-]+:\n", rest)
+    return rest if match is None else rest[: match.start()]
 
+
+def test_release_workflows_do_not_publish_unsigned_or_generated_notes():
     build_path = os.path.join(WORKFLOWS, "build.yml")
     publish_path = os.path.join(WORKFLOWS, "publish-release.yml")
     nightly_path = os.path.join(WORKFLOWS, "nightly.yml")
@@ -125,41 +132,44 @@ def test_release_workflows_do_not_publish_unsigned_or_generated_notes():
     assert "v2.4.3" not in build_text
     assert "id-token: write" in nightly_text
 
-    build_wf = yaml.safe_load(build_text)
-    publish_wf = yaml.safe_load(publish_text)
+    def _assert_in_order(block: str, needles: list[str]) -> None:
+        pos = -1
+        for needle in needles:
+            nxt = block.find(needle, pos + 1)
+            assert nxt != -1, f"missing or out-of-order marker: {needle!r}"
+            pos = nxt
 
-    def _step_index(steps, needle):
-        for idx, step in enumerate(steps):
-            blob = f"{step.get('name', '')}\n{step.get('run', '')}"
-            if needle in blob:
-                return idx
-        raise AssertionError(f"missing step matching {needle!r}")
-
-    build_pub = build_wf["jobs"]["publish-release"]
-    assert build_pub["concurrency"]["cancel-in-progress"] is False
-    b_steps = build_pub["steps"]
-    assert (
-        _step_index(b_steps, "extract_release_notes.py")
-        < _step_index(b_steps, "SHA256SUMS")
-        < _step_index(b_steps, "cosign sign-blob")
-        < _step_index(b_steps, "cosign verify-blob")
-        < _step_index(b_steps, "publish-draft")
+    build_pub = _job_block(build_text, "publish-release")
+    assert "cancel-in-progress: false" in build_pub
+    _assert_in_order(
+        build_pub,
+        [
+            "extract_release_notes.py",
+            "SHA256SUMS",
+            "cosign sign-blob",
+            "cosign verify-blob",
+            "publish-draft",
+        ],
     )
 
-    pub_job = publish_wf["jobs"]["publish"]
-    assert pub_job["concurrency"]["cancel-in-progress"] is False
-    p_steps = pub_job["steps"]
-    assert (
-        _step_index(p_steps, "resolve-and-download")
-        < _step_index(p_steps, "verify-payloads")
-        < _step_index(p_steps, "SHA256SUMS")
-        < _step_index(p_steps, "cosign sign-blob")
-        < _step_index(p_steps, "cosign verify-blob")
-        < _step_index(p_steps, "publish-draft")
+    pub_job = _job_block(publish_text, "publish")
+    assert "cancel-in-progress: false" in pub_job
+    assert "extract_release_notes.py" in pub_job
+    _assert_in_order(
+        pub_job,
+        [
+            "extract_release_notes.py",
+            "resolve-and-download",
+            "verify-payloads",
+            "SHA256SUMS",
+            "cosign sign-blob",
+            "cosign verify-blob",
+            "publish-draft",
+        ],
     )
-    assert "extract_release_notes.py" in str(p_steps[1].get("run", ""))
-    preflight_run = str(build_wf["jobs"]["release-preflight"]["steps"][1]["run"])
-    assert "refs/(heads/main|tags/v" in preflight_run
+
+    preflight_block = _job_block(build_text, "release-preflight")
+    assert "refs/(heads/main|tags/v" in preflight_block
 
 
 def test_the_secret_scanner_reads_run_blocks():

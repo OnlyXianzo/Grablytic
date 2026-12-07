@@ -56,11 +56,10 @@ def _advance_fence(
     return True, fence_char, fence_len
 
 
-def extract_release_notes(changelog_text: str, tag_or_version: str) -> str:
-    """Return the curated markdown body for one version section."""
-    version = normalize_version(tag_or_version)
-    target_re = _section_heading_pattern(version)
-
+def _collect_section_lines(
+    changelog_text: str, target_re: re.Pattern[str]
+) -> tuple[bool, list[str]]:
+    """Collect lines inside the section matched by `target_re`, ignoring code fences."""
     collecting = False
     collected: list[str] = []
     fence_char: str | None = None
@@ -68,14 +67,22 @@ def extract_release_notes(changelog_text: str, tag_or_version: str) -> str:
 
     for line in changelog_text.splitlines():
         is_fence, fence_char, fence_len = _advance_fence(line, fence_char, fence_len)
-        if not is_fence and fence_char is None:
-            if collecting and _HEADING_END_RE.match(line):
-                break
-            if not collecting and target_re.match(line):
-                collecting = True
-                continue
+        in_prose = (not is_fence) and (fence_char is None)
+        if in_prose and collecting and _HEADING_END_RE.match(line):
+            break
+        if in_prose and (not collecting) and target_re.match(line):
+            collecting = True
+            continue
         if collecting:
             collected.append(line)
+    return collecting, collected
+
+
+def extract_release_notes(changelog_text: str, tag_or_version: str) -> str:
+    """Return the curated markdown body for one version section."""
+    version = normalize_version(tag_or_version)
+    target_re = _section_heading_pattern(version)
+    collecting, collected = _collect_section_lines(changelog_text, target_re)
 
     if not collecting:
         raise ValueError(
