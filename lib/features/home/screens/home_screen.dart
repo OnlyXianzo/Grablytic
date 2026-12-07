@@ -1614,6 +1614,7 @@ class _ResumeScanSection extends ConsumerStatefulWidget {
 
 class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
   bool _requestedScan = false;
+  final Set<String> _busyPaths = <String>{};
 
   /// Whether the download or cache folders hold at least one `*.part` file.
   ///
@@ -1661,6 +1662,94 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
       return '${(mb / 1024).toStringAsFixed(1)} GB';
     }
     return '${mb.toStringAsFixed(1)} MB';
+  }
+
+  String _statusNotice(ResumeCandidate candidate, bool hasUrl) {
+    if (candidate.expired) {
+      return hasUrl
+          ? 'Stream URLs may have expired. Retry fresh or delete local files.'
+          : 'Stream URLs may have expired and no source link was saved. Delete local files to free space.';
+    }
+    if (candidate.exhausted) {
+      return hasUrl
+          ? 'Resume failed ${candidate.attempts} times. Retry fresh or delete local files.'
+          : 'Resume failed ${candidate.attempts} times and no source link was saved. Delete local files to free space.';
+    }
+    return 'No source link was saved for this partial download. Delete local files to free space.';
+  }
+
+  Future<void> _handleDelete(ResumeCandidate candidate) async {
+    if (_busyPaths.contains(candidate.filepath)) return;
+    setState(() => _busyPaths.add(candidate.filepath));
+    var deleted = false;
+    try {
+      AppLogger.info(
+        'User deleted resume candidate: ${candidate.filename}',
+        tag: 'HomeScreen',
+      );
+      deleted = await ref.read(resumeProvider.notifier).deleteFileOnly(candidate);
+    } finally {
+      if (mounted) {
+        setState(() => _busyPaths.remove(candidate.filepath));
+      }
+    }
+    if (!deleted && mounted) {
+      await showAppNotification(
+        context,
+        ref,
+        message: 'Could not delete local partial files.',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _handleResume(ResumeCandidate candidate) async {
+    if (_busyPaths.contains(candidate.filepath)) return;
+    setState(() => _busyPaths.add(candidate.filepath));
+    try {
+      AppLogger.info(
+        'User clicked resume candidate: ${candidate.filename}',
+        tag: 'HomeScreen',
+      );
+      final url = await ref
+          .read(resumeProvider.notifier)
+          .resumeDownload(candidate);
+      if (mounted && url != null) {
+        ref.read(sharedUrlProvider.notifier).state = url;
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busyPaths.remove(candidate.filepath));
+      }
+    }
+  }
+
+  Future<void> _handleRetry(ResumeCandidate candidate, String sourceUrl) async {
+    if (_busyPaths.contains(candidate.filepath)) return;
+    setState(() => _busyPaths.add(candidate.filepath));
+    var deleted = false;
+    try {
+      AppLogger.info(
+        'User clicked retry candidate: ${candidate.filename}',
+        tag: 'HomeScreen',
+      );
+      deleted = await ref.read(resumeProvider.notifier).deleteFileOnly(candidate);
+    } finally {
+      if (mounted) {
+        setState(() => _busyPaths.remove(candidate.filepath));
+      }
+    }
+    if (!mounted) return;
+    if (!deleted) {
+      await showAppNotification(
+        context,
+        ref,
+        message: 'Could not delete local partial files before retry.',
+        isError: true,
+      );
+      return;
+    }
+    ref.read(sharedUrlProvider.notifier).state = sourceUrl;
   }
 
   @override
@@ -1716,7 +1805,11 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
             ),
             const SizedBox(height: 8),
             ...candidates.map((candidate) {
+              final sourceUrl = candidate.likelyUrl?.trim();
+              final hasUrl = sourceUrl != null && sourceUrl.isNotEmpty;
               final blocked = candidate.expired || candidate.exhausted;
+              final isBusy = _busyPaths.contains(candidate.filepath);
+              final showNotice = blocked || !hasUrl;
               return Container(
                 margin: const EdgeInsets.only(bottom: 12),
                 padding: const EdgeInsets.all(16),
@@ -1772,7 +1865,7 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                         ),
                       ],
                     ),
-                    if (candidate.expired || candidate.exhausted) ...[
+                    if (showNotice) ...[
                       const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -1793,7 +1886,9 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                             Semantics(
                               label: candidate.expired
                                   ? 'Expired'
-                                  : 'Attempts exhausted',
+                                  : (candidate.exhausted
+                                      ? 'Attempts exhausted'
+                                      : 'Missing source link'),
                               child: Icon(
                                 Icons.timer_off_outlined,
                                 color: colorScheme.error,
@@ -1803,9 +1898,7 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                candidate.expired
-                                    ? 'Stream URLs may have expired.'
-                                    : 'Resume failed ${candidate.attempts} times. Retry fresh or dismiss.',
+                                _statusNotice(candidate, hasUrl),
                                 style: textTheme.labelSmall?.copyWith(
                                   color: colorScheme.onErrorContainer,
                                   fontWeight: FontWeight.w500,
@@ -1821,75 +1914,41 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         TextButton(
-                          onPressed: () {
-                            AppLogger.info(
-                              'User dismissed resume candidate: ${candidate.filename}',
-                              tag: 'HomeScreen',
-                            );
-                            ref
-                                .read(resumeProvider.notifier)
-                                .dismiss(candidate);
-                          },
+                          onPressed: isBusy ? null : () => _handleDelete(candidate),
                           style: TextButton.styleFrom(
                             foregroundColor: colorScheme.outline,
                           ),
-                          child: const Text('Dismiss'),
+                          child: const Text('Delete'),
                         ),
-                        const SizedBox(width: 8),
-                        if (candidate.likelyUrl != null &&
-                            !candidate.expired &&
-                            !candidate.exhausted) ...[
-                          ElevatedButton(
-                            onPressed: () async {
-                              AppLogger.info(
-                                'User clicked resume candidate: ${candidate.filename}',
-                                tag: 'HomeScreen',
-                              );
-                              final url = await ref
-                                  .read(resumeProvider.notifier)
-                                  .resumeDownload(candidate);
-                              if (url != null) {
-                                ref.read(sharedUrlProvider.notifier).state =
-                                    url;
-                              }
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: colorScheme.primary,
-                              foregroundColor: colorScheme.onPrimary,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
+                        if (hasUrl) ...[
+                          const SizedBox(width: 8),
+                          if (!blocked)
+                            ElevatedButton(
+                              onPressed:
+                                  isBusy ? null : () => _handleResume(candidate),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: colorScheme.primary,
+                                foregroundColor: colorScheme.onPrimary,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
                               ),
-                            ),
-                            child: const Text('Resume'),
-                          ),
-                        ] else ...[
-                          OutlinedButton(
-                            onPressed: () {
-                              AppLogger.info(
-                                'User clicked retry candidate: ${candidate.filename}',
-                                tag: 'HomeScreen',
-                              );
-                              if (candidate.likelyUrl != null) {
-                                ref
-                                    .read(resumeProvider.notifier)
-                                    .deleteFileOnly(candidate);
-                                ref.read(sharedUrlProvider.notifier).state =
-                                    candidate.likelyUrl;
-                              } else {
-                                ref
-                                    .read(resumeProvider.notifier)
-                                    .deleteFileOnly(candidate);
-                              }
-                            },
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: colorScheme.primary,
-                              side: BorderSide(color: colorScheme.primary),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
+                              child: const Text('Resume'),
+                            )
+                          else
+                            OutlinedButton(
+                              onPressed: isBusy
+                                  ? null
+                                  : () => _handleRetry(candidate, sourceUrl),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: colorScheme.primary,
+                                side: BorderSide(color: colorScheme.primary),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
                               ),
+                              child: const Text('Retry'),
                             ),
-                            child: const Text('Retry'),
-                          ),
                         ],
                       ],
                     ),

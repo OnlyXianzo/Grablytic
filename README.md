@@ -176,7 +176,7 @@ Most of this release is about what the app does when something fails.
 - **One version everywhere.** About, the report composer and a crash body read
   the same stamped value instead of three hardcoded strings.
 - **"Detailed engine logging" reaches yt-dlp**, not just the app log.
-- **The interrupted-downloads card probe walks up to 4 subfolder levels** (`resume_evidence.dart`). In `v0.0.6` builds, the engine's `resume.py` scan stopped at depth 2; on `main` (pending the next release), both probe and scan align at depth 4 for `.part` files and clean up companion `.part.aria2` and `.ytdl` sidecars on dismiss or retry.
+- **The interrupted-downloads card probe walks up to 4 subfolder levels** (`resume_evidence.dart`). In `v0.0.6` builds, the engine's `resume.py` scan stopped at depth 2; on `main` (pending the next release), both probe and scan align at depth 4 for `.part` files and clean up companion `.part.aria2` and `.ytdl` sidecars on delete or retry.
 
 The two review rounds behind 0.0.5 and 0.0.6 are written up in the
 [changelog](docs/CHANGELOG.md) and the [audit records](docs/audits/), including
@@ -309,7 +309,7 @@ rather than a public issue. Details are in [`docs/security.md`](docs/security.md
 | YouTube downloads fail or stop at the format list | Check Diagnostics for `js_runtime`. It should read `node`, `deno`, or `quickjs`. Re-run desktop bootstrap or rebuild Android with native packages. |
 | FFmpeg missing (Android) | You are probably on a contributor build made with `-PskipNativePackages`. Rebuild with the packages, or set a custom FFmpeg path in Settings. |
 | Progress sticks at 99% | On purpose. The last percent is reserved for the terminal `finished` event. Check the live log for the post-processing stage. |
-| Resume finds nothing | On `main` (pending release), both the evidence probe (up to 2,000 entries per root) and the scan (up to 5,000 files / 2,000 `.part` matches per root) walk the cache directory and the download folder up to 4 subfolder levels for `.part` files (standalone `.aria2` without `.part` is not resumable; shipped `v0.0.6` stopped scanning at depth 2). Files older than 24 hours are listed as expired, and files that fail 3 resume tries are marked exhausted. **Retry** removes the local partial files and starts a fresh download when a URL was saved; without a saved URL, Retry only cleans the local files and you need the original link to download again. |
+| Resume finds nothing | On `main` (pending release), both the evidence probe (up to 2,000 entries per root) and the scan (up to 5,000 files / 2,000 `.part` matches per root) walk the cache directory and the download folder up to 4 subfolder levels for `.part` files (standalone `.aria2` without `.part` is not resumable; shipped `v0.0.6` stopped scanning at depth 2). Files older than 24 hours are listed as expired, and files that fail 3 resume tries are marked exhausted. When a source URL was saved, **Retry** waits for partial-file cleanup to succeed and then opens a fresh download; when no source URL was saved, Retry is hidden and **Delete** explicitly removes the local partial files. |
 | Anything else | Settings → Diagnostics & Logs → Export gives you `app_logs.txt` and `server_logs.log`. |
 
 Longer answers live in [`docs/troubleshooting.md`](docs/troubleshooting.md).

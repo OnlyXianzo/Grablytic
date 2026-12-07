@@ -309,7 +309,7 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
     }
   }
 
-  Future<void> _deleteIfContained(
+  Future<bool> _deleteIfContained(
     String rawPath,
     List<String> allowedDirs, {
     String label = 'file',
@@ -317,50 +317,82 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
     final safePath = sanitizeEngineFilePath(rawPath);
     if (safePath == null || !_isPathInAllowedDirs(safePath, allowedDirs)) {
       AppLogger.warn('$label outside allowed dirs: $rawPath', tag: 'resume');
-      return;
+      return false;
     }
     final target = File(safePath);
-    if (!await target.exists()) return;
+    if (!await target.exists()) return true;
     try {
       final realPath = await target.resolveSymbolicLinks();
       if (_isPathInAllowedDirs(realPath, allowedDirs)) {
         await target.delete();
-      } else {
-        AppLogger.warn(
-          '$label realpath outside allowed dirs: $realPath',
-          tag: 'resume',
-        );
+        return !await target.exists();
       }
-    } on FileSystemException {
-      // Best-effort cleanup; ignore transient filesystem errors.
+      AppLogger.warn(
+        '$label realpath outside allowed dirs: $realPath',
+        tag: 'resume',
+      );
+      return false;
+    } on FileSystemException catch (e) {
+      AppLogger.warn('$label delete failed ($safePath): $e', tag: 'resume');
+      return false;
     }
   }
 
-  Future<void> _deleteCandidateFiles(ResumeCandidate candidate) async {
+  Future<bool> _deleteCandidateFiles(ResumeCandidate candidate) async {
     final cleanPath = sanitizeEngineFilePath(candidate.filepath);
     if (cleanPath == null || !cleanPath.endsWith('.part')) {
       AppLogger.warn('Delete refused: invalid path: ${candidate.filepath}', tag: 'resume');
-      return;
+      return false;
     }
 
     final allowedDirs = await _allowedDirectories();
     if (!_isPathInAllowedDirs(cleanPath, allowedDirs)) {
       AppLogger.warn('Delete refused: path outside allowed dirs: $cleanPath', tag: 'resume');
-      return;
+      return false;
     }
 
     final base = stripPartSuffix(cleanPath);
     // 1. Delete .part payload
-    await _deleteIfContained(cleanPath, allowedDirs, label: 'Delete');
+    final partDeleted = await _deleteIfContained(
+      cleanPath,
+      allowedDirs,
+      label: 'Delete',
+    );
     // 2. Delete .info.json sidecar
-    await _deleteIfContained('$base.info.json', allowedDirs, label: 'Sidecar');
+    final infoDeleted = await _deleteIfContained(
+      '$base.info.json',
+      allowedDirs,
+      label: 'Sidecar',
+    );
     // 3. Delete aria2c control file (<file>.part.aria2) if present
-    await _deleteIfContained('$cleanPath.aria2', allowedDirs, label: 'Aria2 control');
+    final aria2Deleted = await _deleteIfContained(
+      '$cleanPath.aria2',
+      allowedDirs,
+      label: 'Aria2 control',
+    );
     // 4. Delete yt-dlp fragment state (<file>.ytdl) and legacy <file>.part.ytdl
-    await _deleteIfContained('$base.ytdl', allowedDirs, label: 'Ytdl state');
-    await _deleteIfContained('${candidate.filepath}.ytdl', allowedDirs, label: 'Legacy ytdl state');
-    // 5. Clear strike count for this discarded path so a new download at the
-    // same path does not inherit stale exhaustion.
+    final ytdlDeleted = await _deleteIfContained(
+      '$base.ytdl',
+      allowedDirs,
+      label: 'Ytdl state',
+    );
+    final legacyYtdlDeleted = await _deleteIfContained(
+      '${candidate.filepath}.ytdl',
+      allowedDirs,
+      label: 'Legacy ytdl state',
+    );
+
+    final cleaned = partDeleted &&
+        infoDeleted &&
+        aria2Deleted &&
+        ytdlDeleted &&
+        legacyYtdlDeleted;
+    if (!cleaned) {
+      return false;
+    }
+
+    // 5. Clear strike count only once local files are removed so a fresh
+    // download at the same path does not inherit stale exhaustion.
     String? strikeDir;
     for (final d in allowedDirs) {
       if (isPathWithinDir(cleanPath, d)) {
@@ -371,25 +403,26 @@ class ResumeNotifier extends StateNotifier<AsyncValue<List<ResumeCandidate>>> {
     strikeDir ??= resolveCacheDir != null
         ? await resolveCacheDir!()
         : (await getTemporaryDirectory()).path;
-    await _ref.read(engineProvider).reportResumeAttempt(
-          cacheDir: strikeDir,
-          filepath: cleanPath,
-          success: true,
-        );
+    try {
+      await _ref.read(engineProvider).reportResumeAttempt(
+            cacheDir: strikeDir,
+            filepath: cleanPath,
+            success: true,
+          );
+    } on Exception catch (e) {
+      AppLogger.warn('Strike reset failed ($cleanPath): $e', tag: 'resume');
+    }
+    return true;
   }
 
-  Future<void> dismiss(ResumeCandidate candidate) async {
-    try {
-      await _deleteCandidateFiles(candidate);
-    } catch (_) {}
-    removeCandidateFromList(candidate);
-  }
+  Future<bool> dismiss(ResumeCandidate candidate) => deleteFileOnly(candidate);
 
-  Future<void> deleteFileOnly(ResumeCandidate candidate) async {
-    try {
-      await _deleteCandidateFiles(candidate);
-    } catch (_) {}
-    removeCandidateFromList(candidate);
+  Future<bool> deleteFileOnly(ResumeCandidate candidate) async {
+    final deleted = await _deleteCandidateFiles(candidate);
+    if (deleted) {
+      removeCandidateFromList(candidate);
+    }
+    return deleted;
   }
 
   void removeCandidateFromList(ResumeCandidate candidate) {

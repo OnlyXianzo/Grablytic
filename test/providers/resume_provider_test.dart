@@ -280,9 +280,12 @@ void main() {
         likelyUrl: 'https://x.test/v',
         expired: false,
       );
+      n.state = AsyncValue.data([cand]);
 
-      await n.dismiss(cand);
+      final ok = await n.dismiss(cand);
+      expect(ok, isFalse);
       expect(sensitiveFile.existsSync(), isTrue);
+      expect(n.state.value, hasLength(1));
     });
 
     test('RED: sidecar traversal does not delete outside allowed directory', () async {
