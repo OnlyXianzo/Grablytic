@@ -615,60 +615,69 @@ open class MainActivity : FlutterActivity() {
             }
         }
 
-        override fun onEvent(eventJson: String) {
-            val terminalId = try {
-                val o = org.json.JSONObject(eventJson)
-                if (o.optString(KEY_TYPE) == KEY_EVENT && o.optString(KEY_EVENT) in TERMINAL_EVENTS) {
-                    o.optString(KEY_DOWNLOAD_ID).takeIf { it.isNotEmpty() }
-                } else {
-                    null
-                }
-            } catch (_: Exception) { null }
-
+        private fun parseDownloadEvent(eventJson: String): org.json.JSONObject? =
             try {
-                val obj = org.json.JSONObject(eventJson)
-                if (obj.optString(KEY_TYPE) == KEY_EVENT) {
-                    val id = obj.optString(KEY_DOWNLOAD_ID)
-                    if (id.isNotEmpty()) {
-                        when (obj.optString(KEY_EVENT)) {
-                            "downloading" -> {
-                                val dl = obj.optLong("downloaded_bytes", 0)
-                                val total = obj.optLong("total_bytes", 0)
-                                val speed = obj.optLong("speed", 0)
-                                val pct = if (total > 0) ((dl * 100) / total).toInt().coerceIn(0, 99) else -1
-                                DownloadService.update(appContext, id, pct, speedBps = speed, downloadedBytes = dl, totalBytes = total)
-                            }
-                            "postprocessing" -> {
-                                DownloadService.updateStage(appContext, id, obj.optString("stage_label", "Processing..."))
-                            }
-                            in TERMINAL_EVENTS -> {
-                                activeCallbacks.remove(id)
-                                updateTerminalNotification(id, obj)
-                            }
-                        }
+                org.json.JSONObject(eventJson).takeIf {
+                    it.optString(KEY_TYPE) == KEY_EVENT && it.optString(KEY_DOWNLOAD_ID).isNotEmpty()
+                }
+            } catch (_: Exception) {
+                null
+            }
+
+        private fun updateDownloadNotification(id: String, event: org.json.JSONObject) {
+            try {
+                when (event.optString(KEY_EVENT)) {
+                    "downloading" -> {
+                        val downloaded = event.optLong("downloaded_bytes", 0)
+                        val total = event.optLong("total_bytes", 0)
+                        val speed = event.optLong("speed", 0)
+                        val percent = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 99) else -1
+                        DownloadService.update(
+                            appContext, id, percent,
+                            speedBps = speed, downloadedBytes = downloaded, totalBytes = total,
+                        )
+                    }
+                    "postprocessing" -> {
+                        DownloadService.updateStage(appContext, id, event.optString("stage_label", "Processing..."))
+                    }
+                    in TERMINAL_EVENTS -> {
+                        activeCallbacks.remove(id)
+                        updateTerminalNotification(id, event)
                     }
                 }
             } catch (_: Exception) {}
+        }
 
-            if (terminalId != null) {
-                // 1. Buffer synchronously FIRST: guarantees survival across any destroy/cancel
-                bufferTerminal(terminalId, eventJson)
-                // 2. Dispatch flush to Main thread via Handler
+        private fun deliverLiveEvent(eventJson: String) {
+            if (currentEventSinks().isNotEmpty()) {
+                mainHandler.post {
+                    for (sink in currentEventSinks()) {
+                        try { sink.success(eventJson) } catch (_: Exception) {}
+                    }
+                }
+            } else if (!noSinkWarned) {
+                noSinkWarned = true
+                android.util.Log.w(ENGINE_LOG_TAG, "EventChannel sink null — Flutter is not listening")
+            }
+        }
+
+        override fun onEvent(eventJson: String) {
+            val event = parseDownloadEvent(eventJson)
+            if (event == null) {
+                deliverLiveEvent(eventJson)
+                return
+            }
+
+            val id = event.optString(KEY_DOWNLOAD_ID)
+            updateDownloadNotification(id, event)
+            if (event.optString(KEY_EVENT) in TERMINAL_EVENTS) {
+                // Buffer before posting so terminal events survive Activity detach.
+                bufferTerminal(id, eventJson)
                 mainHandler.post {
                     currentEventSinks().forEach { flushTerminals(it) }
                 }
             } else {
-                val sinks = currentEventSinks()
-                if (sinks.isNotEmpty()) {
-                    mainHandler.post {
-                        for (sink in currentEventSinks()) {
-                            try { sink.success(eventJson) } catch (_: Exception) {}
-                        }
-                    }
-                } else if (!noSinkWarned) {
-                    noSinkWarned = true
-                    android.util.Log.w(ENGINE_LOG_TAG, "EventChannel sink null — Flutter is not listening")
-                }
+                deliverLiveEvent(eventJson)
             }
         }
     }

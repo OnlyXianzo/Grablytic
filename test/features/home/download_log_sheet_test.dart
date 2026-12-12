@@ -165,6 +165,7 @@ void main() {
     await tester.pumpWidget(
       buildTestWidget(downloadId: 'dl-live', title: 'Live Item'),
     );
+    await openLogs(tester);
 
     // Disk-fallback check is async (shows a spinner first); settle it.
     await tester.pump();
