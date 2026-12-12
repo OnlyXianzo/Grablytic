@@ -278,7 +278,10 @@ class _DownloadLogSheetState extends ConsumerState<DownloadLogSheet> {
                     : entries.isEmpty
                     ? Center(
                         child: Text(
-                          'No matching logs',
+                          _searchQuery.isEmpty &&
+                                  _selectedFilter == _LogFilter.all
+                              ? 'No logs recorded for this download yet'
+                              : 'No matching logs',
                           style: theme.textTheme.mono.copyWith(
                             color: GrablyticLogColors.terminalText,
                           ),
@@ -365,7 +368,14 @@ class _DownloadLogSheetState extends ConsumerState<DownloadLogSheet> {
                     setState(() => _selectedFilter = filter),
                 itemBuilder: (context) => [
                   for (final filter in _LogFilter.values)
-                    PopupMenuItem(value: filter, child: Text(filter.name)),
+                    PopupMenuItem(
+                      value: filter,
+                      child: Text(
+                        filter == _LogFilter.all
+                            ? 'ALL LEVELS'
+                            : filter.name.toUpperCase(),
+                      ),
+                    ),
                 ],
               ),
               IconButton(
@@ -375,6 +385,12 @@ class _DownloadLogSheetState extends ConsumerState<DownloadLogSheet> {
                   _scrollToBottom();
                 },
                 icon: const Icon(Icons.vertical_align_bottom),
+              ),
+              IconButton(
+                tooltip: 'Copy download ID',
+                onPressed: () =>
+                    Clipboard.setData(ClipboardData(text: widget.downloadId)),
+                icon: const Icon(Icons.tag),
               ),
               TextButton(
                 onPressed: entries.isEmpty ? null : () => _copyAllLogs(entries),
