@@ -640,6 +640,17 @@ class DownloadHistoryDb {
     return rows.map((r) => DownloadRecord.fromMap(r)).toList();
   }
 
+  Future<List<DownloadRecord>> getPaused() async {
+    final db = await database;
+    final rows = await db.query(
+      'downloads',
+      where: 'status = ?',
+      whereArgs: ['paused'],
+      orderBy: 'timestamp DESC',
+    );
+    return rows.map(DownloadRecord.fromMap).toList();
+  }
+
   /// Throttled heartbeat to persist download progress and byte counters.
   Future<int> updateHeartbeat(
     String id, {

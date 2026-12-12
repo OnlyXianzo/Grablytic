@@ -310,5 +310,21 @@ group('DownloadHistoryDb sweep (singleton)', () {
         expect((await DownloadHistoryDb.instance.getById('id-$s'))!.status, s);
       }
     });
+
+    test('paused records remain paused across the startup sweep', () async {
+      await DownloadHistoryDb.instance.insert(DownloadRecord(
+        id: 'user-paused',
+        url: 'https://example.com/media',
+        title: 'Paused transfer',
+        status: 'paused',
+        bytesDownloaded: 512,
+        totalBytes: 1024,
+      ));
+      expect(await DownloadHistoryDb.instance.sweepActiveToInterrupted(), 0);
+      expect(await DownloadHistoryDb.instance.getInterrupted(), isEmpty);
+      final record = (await DownloadHistoryDb.instance.getPaused()).single;
+      expect(record.id, 'user-paused');
+      expect(record.bytesDownloaded, 512);
+    });
   });
 }

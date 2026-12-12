@@ -29,8 +29,8 @@ def test_contract_info_describes_the_contract():
     info = _contract().contract_info()
     assert info["success"] is True
     assert info["contract_major"] == 1
-    assert info["contract_minor"] == 0
-    assert info["contract_version_string"] == "1.0"
+    assert info["contract_minor"] == 1
+    assert info["contract_version_string"] == "1.1"
     assert "engine/bootstrap" in info["methods"]
 
 
@@ -136,4 +136,4 @@ def test_the_contract_method_answers():
     main = _main()
     res = main._dispatch_method("engine/contract", {})
     assert res["success"] is True
-    assert res["contract_version_string"] == "1.0"
+    assert res["contract_version_string"] == "1.1"

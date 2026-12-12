@@ -1654,6 +1654,51 @@ def _report_attempt_failure(
     _send_terminal_result(event_callback, result_queue, event, result)
 
 
+class _DownloadPaused(KeyboardInterrupt):
+    """Unwind yt-dlp so its native HTTP downloader closes the partial file."""
+
+
+def _check_transfer_pause(download_id, progress, opts, cancel) -> None:
+    info = progress.get("info_dict") or {}
+    temporary = progress.get("tmpfilename")
+    can_pause = (
+        progress.get("status") == "downloading"
+        and info.get("protocol") in {"http", "https"}
+        and not info.get("is_live")
+        and not info.get("playlist_id")
+        and isinstance(temporary, str)
+        and temporary.endswith(".part")
+        and temporary != progress.get("filename")
+        and opts.get("continuedl", True)
+        and not opts.get("external_downloader")
+    )
+    progress["pause_available"] = can_pause
+    with _downloads_lock:
+        slot = _active_downloads.get(download_id)
+        if slot is None or slot["cancel_event"] is not cancel:
+            return
+        if cancel.is_set():
+            raise KeyboardInterrupt("Download cancelled by user")
+        slot["pause_available"] = can_pause
+        if can_pause and slot.get("pause_requested"):
+            raise _DownloadPaused({
+                "downloaded_bytes": progress.get("downloaded_bytes"),
+                "total_bytes": progress.get("total_bytes") or progress.get("total_bytes_estimate"),
+            })
+
+
+def pause_download(download_id: str) -> dict:
+    """Request a stop at the next resumable HTTP write boundary."""
+    with _downloads_lock:
+        slot = _active_downloads.get(download_id)
+        if not slot or slot.get("finished_at"):
+            return {"success": False, "error_type": "ERROR_DOWNLOAD_NOT_FOUND"}
+        if not slot.get("pause_available") or slot["cancel_event"].is_set():
+            return {"success": False, "error_type": "ERROR_PAUSE_UNAVAILABLE"}
+        slot["pause_requested"] = True
+    return {"success": True, "download_id": download_id, "pausing": True}
+
+
 def _run_download_attempts(
     url,
     download_id: str,
@@ -1668,17 +1713,24 @@ def _run_download_attempts(
     while True:
         attempts_made += 1
         _note_attempt(download_id, attempts_made)
+        with _downloads_lock:
+            slot = _active_downloads.get(download_id)
+            if slot is not None and slot["cancel_event"] is cancel:
+                slot["pause_available"] = False
         ydl_logger = YDLogger(log, download_id=download_id)
         opts["logger"] = ydl_logger
         try:
-            ydl = YoutubeDL(opts)
-
-            def ydl_hook(progress):
+            # Run the control hook before reporting progress so a terminal
+            # pause cannot be followed by a sample from the same write.
+            def control_hook(progress):
                 if cancel.is_set():
                     raise KeyboardInterrupt("Download cancelled by user")
-                return progress
+                _check_transfer_pause(download_id, progress, opts, cancel)
 
-            ydl.add_progress_hook(ydl_hook)
+            ydl = YoutubeDL({
+                **opts,
+                "progress_hooks": [control_hook, *opts.get("progress_hooks", [])],
+            })
             ydl.download([url])
         except Exception as exc:
             error = classify_error(exc)
@@ -1900,12 +1952,25 @@ def _report_download_crash(
     _send_terminal_result(event_callback, result_queue, event, result)
 
 
-def _finish_download_worker(download_id: str, slot_token, event_callback) -> None:
+def _finish_download_worker(
+    download_id: str, slot_token, event_callback, paused_result=None,
+) -> None:
     log.clear_context()
     _set_current_cancel_event(None)
     owned = _close_own_slot(download_id, slot_token)
     if not owned:
         return
+    if paused_result is not None:
+        result_queue, cancel, checkpoint = paused_result
+        if cancel.is_set():
+            _send_cancelled_result(download_id, event_callback, result_queue)
+        else:
+            _send_terminal_result(
+                event_callback,
+                result_queue,
+                {"type": "event", "event": "paused", "download_id": download_id, **checkpoint},
+                {"success": False, "paused": True, "download_id": download_id, **checkpoint},
+            )
     if event_callback is not None:
         _mark_result_delivered(download_id)
     try:
@@ -1942,6 +2007,7 @@ def download_thread(
         except Exception:
             pass
 
+        paused_result = None
         safe_url = "<url>"
         try:
             safe_url = _safe_url_for_log(url)
@@ -1956,6 +2022,8 @@ def download_thread(
                 event_callback,
                 safe_url,
             )
+        except _DownloadPaused as pause:
+            paused_result = (result, cancel, pause.args[0])
         except KeyboardInterrupt:
             log.warn(
                 f"Download cancelled: {download_id}",
@@ -1969,7 +2037,7 @@ def download_thread(
         except BaseException as exc:
             _report_download_crash(exc, download_id, event_callback, result)
         finally:
-            _finish_download_worker(download_id, slot_token, event_callback)
+            _finish_download_worker(download_id, slot_token, event_callback, paused_result)
 
 
 def _start_download_preflight(download_id: str, url: str) -> dict | None:

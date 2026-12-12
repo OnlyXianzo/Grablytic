@@ -16,7 +16,7 @@ class EngineContract {
 
   /// Bumped for backward-compatible additions (a new optional field or
   /// a new error code). A minor mismatch stays compatible.
-  static const int minor = 0;
+  static const int minor = 1;
 
   /// What the host sends in `contract_version`.
   static const int version = major;

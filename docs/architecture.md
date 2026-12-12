@@ -350,6 +350,7 @@ Log lines interleaved on stdout:
 | `paths/set` | F → P | Inject data/output/cache dirs, binary paths, cookies, log level (8 keys on the desktop payload; Android passes eleven positional arguments to `set_paths()` and so also sets `po_token`, `ffmpeg_ld_path` and `nodejs_path`) |
 | `download/start` | F → P | Start download in thread, returns immediately |
 | `download/cancel` | F → P | Set threading.Event cancel flag |
+| `download/pause` | F → P | Request a checkpoint for active native HTTP(S) downloads |
 | `download/queue_status` | F → P | Snapshot of the queue and in-flight downloads; runs inline, never queued behind an extraction |
 | `download/set_concurrency` | F → P | Write the concurrency limit and pump the queue |
 | `download/clear_archive` | F → P | Unlink one archive file strictly inside the data dir, so an archive-skipped URL can be re-downloaded; runs on the maintenance lane |
@@ -362,6 +363,14 @@ Log lines interleaved on stdout:
 | `schedule/sync` | F → K | Synchronize WorkManager periodic polling constraints and interval |
 | `engine/update_check` | F → P | Force re-check binaries from CDN |
 | `engine/set_update_channel` | F → P | Set stable/nightly/master channel |
+
+Pause is available when a native HTTP(S) transfer writes to a partial file.
+The engine emits `paused` after closing the file and releasing its slot.
+The app saves the paused row without auto-resuming it on startup. Resume uses
+`download/start` with the same download ID and configuration. yt-dlp requests
+the remaining bytes if the source supports range requests. Otherwise the
+transfer may restart. External downloaders, live streams and post-processing
+have no pause action.
 
 (Platform-only channels in `EngineMethods` / `MainActivity.kt` such as `intent/*`, `log/export_to_downloads`, `system/*`, `queue_reminder/sync`, and `notification/*` are handled in Kotlin and desktop Dart without entering `contract.METHODS`.)
 

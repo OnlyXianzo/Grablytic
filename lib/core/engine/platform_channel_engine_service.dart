@@ -39,7 +39,6 @@ class PlatformChannelEngineService implements EngineService {
   @override
   Stream<String> get sharedUrlStream => _intentController.stream;
 
-
   /// Default budget for one native round trip.
   ///
   /// The platform channel had NO timeout at all: a native handler that
@@ -99,6 +98,7 @@ class PlatformChannelEngineService implements EngineService {
     EngineMethods.bootstrap,
     EngineMethods.startDownload,
     EngineMethods.cancelDownload,
+    EngineMethods.pauseDownload,
     EngineMethods.queueStatus,
     EngineMethods.setConcurrency,
     EngineMethods.clearArchive,
@@ -217,28 +217,19 @@ class PlatformChannelEngineService implements EngineService {
           .invokeMethod<String>(method, arguments)
           .timeout(timeoutForMethod(method));
     } on TimeoutException {
-      AppLogger.warn(
-        'Native call $method timed out',
-        tag: 'engine',
-      );
+      AppLogger.warn('Native call $method timed out', tag: 'engine');
       return EngineEnvelope.error(
         errorType: 'ERROR_TIMEOUT',
         message: 'Native call $method timed out',
       );
     } on PlatformException catch (e) {
-      AppLogger.warn(
-        'Native call $method failed: ${e.code}',
-        tag: 'engine',
-      );
+      AppLogger.warn('Native call $method failed: ${e.code}', tag: 'engine');
       return EngineEnvelope.error(
         errorType: e.code.isEmpty ? 'ERROR_TRANSPORT' : e.code,
         message: e.message ?? 'Native call failed',
       );
     } catch (e) {
-      AppLogger.warn(
-        'Native call $method failed: $e',
-        tag: 'engine',
-      );
+      AppLogger.warn('Native call $method failed: $e', tag: 'engine');
       return EngineEnvelope.error(
         errorType: 'ERROR_TRANSPORT',
         message: 'Native call failed: $e',
@@ -253,10 +244,7 @@ class PlatformChannelEngineService implements EngineService {
     }
     final decoded = EngineEnvelope.decodeResponse(raw);
     if (decoded.isEmpty) {
-      AppLogger.warn(
-        'Malformed native response for $method',
-        tag: 'engine',
-      );
+      AppLogger.warn('Malformed native response for $method', tag: 'engine');
       return EngineEnvelope.error(
         errorType: 'ERROR_PROTOCOL',
         message: 'Malformed response for $method',
@@ -308,11 +296,14 @@ class PlatformChannelEngineService implements EngineService {
   }
 
   @override
+  Future<Map<String, dynamic>> pauseDownload(String downloadId) =>
+      _invokeEnvelope(EngineMethods.pauseDownload, {'download_id': downloadId});
+
+  @override
   Future<Map<String, dynamic>> cancelDownload(String downloadId) async {
-    return _invokeEnvelope(
-      EngineMethods.cancelDownload,
-      {'download_id': downloadId},
-    );
+    return _invokeEnvelope(EngineMethods.cancelDownload, {
+      'download_id': downloadId,
+    });
   }
 
   @override
@@ -334,10 +325,10 @@ class PlatformChannelEngineService implements EngineService {
     required String url,
     required Map<String, dynamic> config,
   }) async {
-    return _invokeEnvelope(
-      EngineMethods.getFormats,
-      {'url': url, 'config': config},
-    );
+    return _invokeEnvelope(EngineMethods.getFormats, {
+      'url': url,
+      'config': config,
+    });
   }
 
   @override
@@ -345,10 +336,10 @@ class PlatformChannelEngineService implements EngineService {
     required String url,
     required Map<String, dynamic> config,
   }) async {
-    return _invokeEnvelope(
-      EngineMethods.playlistInfo,
-      {'url': url, 'config': config},
-    );
+    return _invokeEnvelope(EngineMethods.playlistInfo, {
+      'url': url,
+      'config': config,
+    });
   }
 
   @override
@@ -358,10 +349,12 @@ class PlatformChannelEngineService implements EngineService {
     int limit = 20,
     required Map<String, dynamic> config,
   }) async {
-    return _invokeEnvelope(
-      EngineMethods.searchQuery,
-      {'query': query, 'site': site, 'limit': limit, 'config': config},
-    );
+    return _invokeEnvelope(EngineMethods.searchQuery, {
+      'query': query,
+      'site': site,
+      'limit': limit,
+      'config': config,
+    });
   }
 
   @override
@@ -380,10 +373,7 @@ class PlatformChannelEngineService implements EngineService {
   Future<Map<String, dynamic>> scanResumeCandidates({
     required String cacheDir,
   }) async {
-    return _invokeEnvelope(
-      EngineMethods.scanResume,
-      {'cache_dir': cacheDir},
-    );
+    return _invokeEnvelope(EngineMethods.scanResume, {'cache_dir': cacheDir});
   }
 
   @override
@@ -597,10 +587,9 @@ class PlatformChannelEngineService implements EngineService {
 
   @override
   Future<Map<String, dynamic>> setConcurrency(int maxConcurrent) async {
-    return _invokeEnvelope(
-      EngineMethods.setConcurrency,
-      {'max_concurrent': maxConcurrent},
-    );
+    return _invokeEnvelope(EngineMethods.setConcurrency, {
+      'max_concurrent': maxConcurrent,
+    });
   }
 
   @override

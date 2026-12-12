@@ -19,6 +19,7 @@ abstract final class EngineMethods {
   static const String setPaths = 'paths/set';
   static const String startDownload = 'download/start';
   static const String cancelDownload = 'download/cancel';
+  static const String pauseDownload = 'download/pause';
   static const String queueStatus = 'download/queue_status';
   static const String setConcurrency = 'download/set_concurrency';
   static const String clearArchive = 'download/clear_archive';

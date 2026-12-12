@@ -43,9 +43,10 @@ def test_filesystem_mutators_are_off_the_inline_lane():
         "paths/set",
         "download/clear_archive",
     }
-    # The in-memory, order-critical trio stays inline.
+    # The in-memory, order-critical controls stay inline.
     assert engine_main._FAST_IPC_METHODS == {
         "download/cancel",
+        "download/pause",
         "download/queue_status",
         "download/set_concurrency",
     }

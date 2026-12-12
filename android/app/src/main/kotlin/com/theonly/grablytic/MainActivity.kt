@@ -163,7 +163,7 @@ open class MainActivity : FlutterActivity() {
 
         // Terminals missed per detach gap (mirrors the engine queue vocabulary).
         private const val MAX_UNDELIVERED_TERMINALS = 50
-        private val TERMINAL_EVENTS = setOf(KEY_FINISHED, KEY_ERROR, "cancelled")
+        private val TERMINAL_EVENTS = setOf(KEY_FINISHED, KEY_ERROR, "cancelled", "paused")
 
         val activeCallbacks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
@@ -558,7 +558,7 @@ open class MainActivity : FlutterActivity() {
                             "postprocessing" -> {
                                 DownloadService.updateStage(appContext, id, obj.optString("stage_label", "Processing..."))
                             }
-                            KEY_FINISHED, KEY_ERROR, "cancelled" -> {
+                            KEY_FINISHED, KEY_ERROR, "cancelled", "paused" -> {
                                 activeCallbacks.remove(id)
                                 when (obj.optString(KEY_EVENT)) {
                                     KEY_FINISHED -> {
@@ -567,6 +567,7 @@ open class MainActivity : FlutterActivity() {
                                         scanRecentMedia(appContext, outDir)
                                     }
                                     KEY_ERROR -> DownloadService.failed(appContext, id, obj.optString("error_message", null).takeIf { it.isNotEmpty() })
+                                    "paused" -> DownloadService.done(appContext, id)
                                     else -> DownloadService.done(appContext, id, true)
                                 }
                             }
@@ -1026,7 +1027,8 @@ open class MainActivity : FlutterActivity() {
                         }
                     }
                 }
-                "download/cancel" -> {
+                "download/pause", "download/cancel" -> {
+                    val pause = call.method == "download/pause"
                     val downloadId = call.argument<String>("download_id")
                     scope.launch(Dispatchers.IO) {
                         try {
@@ -1040,11 +1042,12 @@ open class MainActivity : FlutterActivity() {
                                 return@launch
                             }
                             val engine = python.getModule("grablytic_engine")
-                            val cancelResult = engine.callAttr("cancel_download", downloadId)
+                            val function = if (pause) "pause_download" else "cancel_download"
+                            val cancelResult = engine.callAttr(function, downloadId)
                             val jsonStr = pyJson(cancelResult)
                             replySuccess(result, jsonStr)
                         } catch (e: Exception) {
-                            replyError(result, "ERROR_CANCEL_FAILED", e.message, null)
+                            replyError(result, if (pause) "ERROR_PAUSE_FAILED" else "ERROR_CANCEL_FAILED", e.message, null)
                         }
                     }
                 }

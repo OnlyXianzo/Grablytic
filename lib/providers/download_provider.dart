@@ -34,6 +34,7 @@ class DownloadItem {
 
   /// Estimated seconds remaining (-1 when unknown).
   final int eta;
+  final bool canPause;
 
   /// Rolling per-download speed history (smoothed bytes/sec samples, oldest
   /// first, capped at [kSpeedHistoryCap]). Transient UI signal for the
@@ -72,6 +73,7 @@ class DownloadItem {
     this.totalBytes = 0,
     this.speed = 0,
     this.eta = -1,
+    this.canPause = false,
     this.speedHistory = const [],
     this.stage,
     this.stageLabel,
@@ -98,6 +100,7 @@ class DownloadItem {
     int? totalBytes,
     double? speed,
     int? eta,
+    bool? canPause,
     List<double>? speedHistory,
     bool clearHistory = false,
     String? stage,
@@ -111,6 +114,7 @@ class DownloadItem {
     String? completedDate,
     String? errorType,
     String? errorMessage,
+    bool clearError = false,
     String? recoveryAction,
     bool? suggestsVpn,
     Map<String, dynamic>? config,
@@ -128,6 +132,7 @@ class DownloadItem {
       totalBytes: totalBytes ?? this.totalBytes,
       speed: speed ?? this.speed,
       eta: eta ?? this.eta,
+      canPause: canPause ?? this.canPause,
       speedHistory: clearHistory
           ? const []
           : (speedHistory ?? this.speedHistory),
@@ -139,8 +144,8 @@ class DownloadItem {
       addedAt: addedAt,
       fileSize: fileSize ?? this.fileSize,
       completedDate: completedDate ?? this.completedDate,
-      errorType: errorType ?? this.errorType,
-      errorMessage: errorMessage ?? this.errorMessage,
+      errorType: clearError ? null : (errorType ?? this.errorType),
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       recoveryAction: recoveryAction ?? this.recoveryAction,
       suggestsVpn: suggestsVpn ?? this.suggestsVpn,
       config: config ?? this.config,
@@ -253,7 +258,9 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
     }
   }
 
-  Future<Map<String, dynamic>> _configWithSecureProxy(Map<String, dynamic> input) async {
+  Future<Map<String, dynamic>> _configWithSecureProxy(
+    Map<String, dynamic> input,
+  ) async {
     final safe = Map<String, dynamic>.from(stripProxyFields(input) as Map);
     final readProxy = secureProxyForDownload;
     if (readProxy == null) return safe;
@@ -317,7 +324,8 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
     }
     final updated = mutate(state[index]);
     state = [
-      for (final d in state) if (d.id == id) updated else d,
+      for (final d in state)
+        if (d.id == id) updated else d,
     ];
     return updated;
   }
@@ -343,6 +351,7 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
           (d.status == 'downloading' ||
               d.status == 'pending' ||
               d.status == 'cancelling' ||
+              d.status == 'pausing' ||
               d.status == 'queued'),
     );
   }
@@ -354,6 +363,7 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
           (d.status == 'downloading' ||
               d.status == 'pending' ||
               d.status == 'cancelling' ||
+              d.status == 'pausing' ||
               d.status == 'queued'),
     );
   }
@@ -409,10 +419,12 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
         // thumbnail ever fetched stayed in app-private storage, invisible to
         // the user and unclearable. One directory listing per prefetch, run
         // whether or not this fetch worked, bounded by a byte budget.
-        unawaited(ThumbnailCache.prune(
-          cacheDir: cacheDir,
-          liveIds: {for (final d in state) d.id},
-        ));
+        unawaited(
+          ThumbnailCache.prune(
+            cacheDir: cacheDir,
+            liveIds: {for (final d in state) d.id},
+          ),
+        );
         if (path == null) return;
         final index = state.indexWhere((d) => d.id == id);
         if (index == -1) return;
@@ -472,10 +484,7 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       final position = (event['position'] as num?)?.toInt();
       _replaceItem(
         downloadId,
-        (d) => d.copyWith(
-          status: 'queued',
-          queuePosition: position,
-        ),
+        (d) => d.copyWith(status: 'queued', queuePosition: position),
       );
     } else if (eventType == 'downloading') {
       // Engine sends bytes via JSON — numbers may decode as int OR double
@@ -516,7 +525,10 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       _replaceItem(
         downloadId,
         (d) => d.copyWith(
-          status: 'downloading',
+          status: d.status == 'pausing' || d.status == 'cancelling'
+              ? d.status
+              : 'downloading',
+          canPause: event['pause_available'] == true,
           progress: progress.clamp(0.0, 0.99),
           downloadedBytes: downloaded,
           totalBytes: total,
@@ -534,7 +546,8 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       final stageLabel = event['stage_label'] as String?;
       _replaceItem(
         downloadId,
-        (d) => d.copyWith(stage: stage, stageLabel: stageLabel),
+        (d) =>
+            d.copyWith(stage: stage, stageLabel: stageLabel, canPause: false),
       );
     } else if (eventType == 'stream_finished') {
       // One stream (e.g. DASH video) landed; more may follow, then FFmpeg
@@ -545,7 +558,10 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       _replaceItem(
         downloadId,
         (d) => d.copyWith(
-          status: 'downloading',
+          status: d.status == 'pausing' || d.status == 'cancelling'
+              ? d.status
+              : 'downloading',
+          canPause: false,
           progress: d.progress.clamp(0.0, 0.99),
           downloadedBytes: filesize > 0 ? filesize : d.downloadedBytes,
           totalBytes: filesize > d.totalBytes ? filesize : d.totalBytes,
@@ -638,6 +654,29 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
           errorType: errorType ?? '',
         ),
       );
+    } else if (eventType == 'paused') {
+      final downloaded = (event['downloaded_bytes'] as num?)?.toInt();
+      final total = (event['total_bytes'] as num?)?.toInt();
+      final item = _applyTerminal(downloadId, (d) {
+        final bytes = downloaded ?? d.downloadedBytes;
+        final size = total ?? d.totalBytes;
+        return d.copyWith(
+          status: 'paused',
+          downloadedBytes: bytes,
+          totalBytes: size,
+          progress: size > 0 ? (bytes / size).clamp(0.0, 0.99) : d.progress,
+          canPause: false,
+          speed: 0,
+          eta: -1,
+          clearError: true,
+          clearStage: true,
+          clearStageLabel: true,
+        );
+      });
+      if (item == null) return;
+      _persistRecord(item);
+      _dropSmoother(downloadId);
+      AppLogger.endLogSession(downloadId);
     } else if (eventType == 'cancelled') {
       AppLogger.info('Download cancelled: $downloadId', tag: 'download');
       final item = _applyTerminal(
@@ -808,6 +847,42 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
   /// startup and re-enqueues them if attempts < 3.
   Future<int> restoreInterruptedDownloads({bool autoResume = true}) async {
     final count = await DownloadHistoryDb.instance.sweepActiveToInterrupted();
+    final paused = await DownloadHistoryDb.instance.getPaused();
+    final loaded = state.map((item) => item.id).toSet();
+    final restored = <DownloadItem>[];
+    for (final record in paused) {
+      if (!loaded.add(record.id)) continue;
+      final configJson = record.configJson;
+      Map<String, dynamic>? config;
+      if (configJson != null) {
+        try {
+          final decoded = jsonDecode(configJson);
+          if (decoded is Map<String, dynamic>) config = decoded;
+        } on FormatException {
+          AppLogger.warn(
+            'Invalid saved config for paused download ${record.id}',
+            tag: 'download',
+          );
+        }
+      }
+      restored.add(
+        DownloadItem(
+          id: record.id,
+          url: record.url,
+          title: record.title,
+          status: 'paused',
+          progress: record.progress,
+          downloadedBytes: record.bytesDownloaded,
+          totalBytes: record.totalBytes ?? 0,
+          thumbnailUrl: record.thumbnailUrl,
+          thumbnailPath: record.thumbnailPath,
+          config: config,
+          attempts: record.attempts,
+          addedAt: DateTime.tryParse(record.timestamp),
+        ),
+      );
+    }
+    if (restored.isNotEmpty) state = [...state, ...restored];
     if (!autoResume) return count;
 
     // One connectivity read per cold start, not per row: the gate only
@@ -862,17 +937,28 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       try {
         launchConfig = await _configWithSecureProxy(config);
       } catch (error) {
-        AppLogger.warn('Auto-resume paused: secure proxy unavailable ($error)', tag: 'download');
+        AppLogger.warn(
+          'Auto-resume paused: secure proxy unavailable ($error)',
+          tag: 'download',
+        );
         if (knownIds.add(record.id)) {
-          state = [...state, DownloadItem(
-            id: record.id, title: record.title, url: record.url,
-            status: 'interrupted', progress: record.progress,
-            downloadedBytes: record.bytesDownloaded,
-            totalBytes: record.totalBytes ?? record.fileSize ?? 0,
-            config: config, thumbnailUrl: record.thumbnailUrl,
-            thumbnailPath: record.thumbnailPath, attempts: attempts,
-            queuePosition: record.queuePosition,
-          )];
+          state = [
+            ...state,
+            DownloadItem(
+              id: record.id,
+              title: record.title,
+              url: record.url,
+              status: 'interrupted',
+              progress: record.progress,
+              downloadedBytes: record.bytesDownloaded,
+              totalBytes: record.totalBytes ?? record.fileSize ?? 0,
+              config: config,
+              thumbnailUrl: record.thumbnailUrl,
+              thumbnailPath: record.thumbnailPath,
+              attempts: attempts,
+              queuePosition: record.queuePosition,
+            ),
+          ];
         }
         continue;
       }
@@ -937,6 +1023,33 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
     return resumed;
   }
 
+  Future<bool> pauseDownload(String id) async {
+    final index = state.indexWhere((item) => item.id == id);
+    if (index == -1) return false;
+    final item = state[index];
+    if (item.status != 'downloading' || !item.canPause) return false;
+    _replaceItem(id, (d) => d.copyWith(status: 'pausing'));
+
+    try {
+      final reply = await _engine.pauseDownload(id);
+      if (reply['success'] == true) return true;
+    } on Exception catch (error) {
+      AppLogger.warn('Pause request failed for $id ($error)', tag: 'download');
+    }
+    _replaceItem(
+      id,
+      (d) => d.status == 'pausing'
+          ? d.copyWith(status: 'downloading', canPause: false)
+          : d,
+    );
+    return false;
+  }
+
+  Future<void> resumePaused(String id) async {
+    if (!state.any((d) => d.id == id && d.status == 'paused')) return;
+    await redownload(id);
+  }
+
   void resumeInterrupted(String id) {
     unawaited(redownload(id, fresh: false));
   }
@@ -979,6 +1092,7 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
     if (item.status == 'downloading' ||
         item.status == 'pending' ||
         item.status == 'cancelling' ||
+        item.status == 'pausing' ||
         item.status == 'queued') {
       AppLogger.warn(
         'Retry blocked: $id is still active (${item.status})',
@@ -990,6 +1104,7 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
     final config = Map<String, dynamic>.from(
       stripProxyFields(item.config ?? <String, dynamic>{}) as Map,
     );
+    final resumingPause = item.status == 'paused';
     if (fresh) {
       config['force_overwrite'] = true;
       config['ignore_archive'] = true;
@@ -1010,9 +1125,10 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
         else
           d.copyWith(
             status: 'pending',
-            progress: 0,
-            downloadedBytes: 0,
-            totalBytes: 0,
+            progress: resumingPause ? item.progress : 0,
+            downloadedBytes: resumingPause ? item.downloadedBytes : 0,
+            totalBytes: resumingPause ? item.totalBytes : 0,
+            canPause: false,
             speed: 0,
             eta: -1,
             clearStage: true,
@@ -1031,16 +1147,35 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       ),
     );
 
+    void rejectResume(String type, String message) {
+      if (!resumingPause) {
+        _failLocally(id, type, message);
+        return;
+      }
+      _replaceItem(
+        id,
+        (d) => d.status != 'pending'
+            ? d
+            : item.copyWith(errorType: type, errorMessage: message),
+      );
+      AppLogger.endLogSession(id);
+    }
+
     Map<String, dynamic> result;
     try {
       final launchConfig = await _configWithSecureProxy(config);
       result = await _engine.startDownload(
-        url: item.url, downloadId: id, config: launchConfig,
+        url: item.url,
+        downloadId: id,
+        config: launchConfig,
         networkType: item.networkType ?? 'wifi',
       );
     } catch (error) {
-      AppLogger.warn('Redownload failed: engine unreachable ($error)', tag: 'download');
-      _failLocally(id, 'ERROR_TRANSPORT', 'Engine unreachable: $error');
+      AppLogger.warn(
+        'Redownload failed: engine unreachable ($error)',
+        tag: 'download',
+      );
+      rejectResume('ERROR_TRANSPORT', 'Engine unreachable: $error');
       return;
     }
 
@@ -1049,7 +1184,7 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       final message =
           result['error_message'] as String? ?? 'Download was not accepted';
       AppLogger.warn('Redownload rejected: $id ($type)', tag: 'download');
-      _failLocally(id, type, message);
+      rejectResume(type, message);
       return;
     }
 
@@ -1060,12 +1195,18 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
     // would turn a completed or failed item back into 'downloading',
     // and no further event would correct it. Only a still-pending
     // item may be moved on.
-    _replaceItem(
+    final acceptedIndex = _replaceItem(
       id,
       (d) => d.status == 'pending'
           ? d.copyWith(status: queued ? 'queued' : 'downloading')
           : d,
     );
+    if (resumingPause && acceptedIndex != null) {
+      final accepted = state[acceptedIndex];
+      if (accepted.status == 'downloading' || accepted.status == 'queued') {
+        _persistRecord(accepted);
+      }
+    }
   }
 
   /// Transition an item to a local failure state and persist it.
@@ -1095,10 +1236,14 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       clearStageLabel: true,
     );
     state = [
-      for (final d in state) if (d.id == id) updated else d,
+      for (final d in state)
+        if (d.id == id) updated else d,
     ];
     _persistRecord(updated);
-    AppLogger.warn('Download admission rejected for $id: $errorType', tag: 'download');
+    AppLogger.warn(
+      'Download admission rejected for $id: $errorType',
+      tag: 'download',
+    );
   }
 
   /// "Extract audio" (source re-fetch variant): enqueues a NEW audio-only
@@ -1255,6 +1400,15 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
   }
 
   void cancelDownload(String id) {
+    if (state.any((d) => d.id == id && d.status == 'paused')) {
+      handleProgressEvent({
+        'type': 'event',
+        'event': 'cancelled',
+        'download_id': id,
+      });
+      return;
+    }
+    if (state.any((d) => d.id == id && d.status == 'pausing')) return;
     // Honest intermediate — the worker may still be winding down
     // (extractor/merge/socket/aria2c are hook-blind). The terminal
     // 'cancelled' event finalizes this; error fields are set there, not here.
@@ -1383,7 +1537,8 @@ final downloadProvider =
         // Trust boundary: engine-reported file paths must resolve inside the
         // user's download folder before state, history, or deletion touch them.
         resolveDownloadDir: () => ref.read(settingsProvider).downloadPath,
-        secureProxyForDownload: () => ref.read(settingsProvider.notifier).proxyForDownload(),
+        secureProxyForDownload: () =>
+            ref.read(settingsProvider.notifier).proxyForDownload(),
         // Resume strike loop: terminal outcomes feed the engine's
         // per-file attempt counter; unresumed URLs are ignored downstream.
         onDownloadOutcome: ({required String url, required bool success}) => ref

@@ -16,7 +16,7 @@ the two in step.
 """
 
 CONTRACT_MAJOR = 1
-CONTRACT_MINOR = 0
+CONTRACT_MINOR = 1
 # What a host sends in `contract_version`.
 CONTRACT_VERSION = CONTRACT_MAJOR
 CONTRACT_VERSION_STRING = f"{CONTRACT_MAJOR}.{CONTRACT_MINOR}"
@@ -28,6 +28,7 @@ METHODS = (
     "engine/contract",
     "download/start",
     "download/cancel",
+    "download/pause",
     "download/queue_status",
     "download/set_concurrency",
     "download/clear_archive",

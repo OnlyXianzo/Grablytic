@@ -16,6 +16,7 @@ from grablytic_engine import (
     report_resume_attempt,
     start_download,
     cancel_download,
+    pause_download,
     get_queue_status,
     set_max_concurrent,
     clear_download_archive,
@@ -87,6 +88,7 @@ _INLINE_SLOW_WARN_S = 0.25
 _FAST_IPC_METHODS = frozenset(
     {
         "download/cancel",
+        "download/pause",
         "download/queue_status",
         "download/set_concurrency",
     }
@@ -339,6 +341,14 @@ def _result_event(download_id: str, result: dict) -> dict:
             "file_path": result.get("file_path"),
             "thumbnail_path": result.get("thumbnail_path"),
         }
+    if result.get("paused"):
+        return {
+            "type": "event",
+            "event": "paused",
+            "download_id": download_id,
+            "downloaded_bytes": result.get("downloaded_bytes"),
+            "total_bytes": result.get("total_bytes"),
+        }
     if result.get("error_type") == "ERROR_CANCELLED":
         return {
             "type": "event",
@@ -504,6 +514,10 @@ def _h_download_cancel(params):
     return cancel_download(_req(params, "download_id"))
 
 
+def _h_download_pause(params):
+    return pause_download(_req(params, "download_id"))
+
+
 def _h_download_queue_status(_params):
     return get_queue_status()
 
@@ -567,6 +581,7 @@ _METHOD_HANDLERS = {
     "engine/contract": _h_engine_contract,
     "download/start": _h_download_start,
     "download/cancel": _h_download_cancel,
+    "download/pause": _h_download_pause,
     "download/queue_status": _h_download_queue_status,
     "download/set_concurrency": _h_download_set_concurrency,
     "download/clear_archive": _h_download_clear_archive,

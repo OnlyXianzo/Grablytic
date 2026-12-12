@@ -267,6 +267,10 @@ class TracedEngineService implements EngineService {
   }
 
   @override
+  Future<Map<String, dynamic>> pauseDownload(String downloadId) =>
+      _traced('download/pause', () => _inner.pauseDownload(downloadId));
+
+  @override
   Future<Map<String, dynamic>> cancelDownload(String downloadId) =>
       _traced('download/cancel', () => _inner.cancelDownload(downloadId));
 
