@@ -148,6 +148,8 @@ void main() {
             url: 'https://example.com/1',
             status: 'downloading',
             progress: 0.2,
+            downloadedBytes: 20,
+            totalBytes: 100,
           ),
           DownloadItem(
             id: 'dl-2',
