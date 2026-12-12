@@ -108,8 +108,11 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        // Should show play icon overlay on thumbnail
-        expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+        await tester.tap(find.widgetWithText(TextButton, 'Media preview'));
+        await tester.pumpAndSettle();
+        expect(find.text('Preview Stream'), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
         // Download button must remain completely unblocked
         expect(find.text('Download Now'), findsOneWidget);
       },
@@ -144,8 +147,11 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        // Should show "Preview unavailable" text silently
-        expect(find.text('Preview unavailable'), findsOneWidget);
+        await tester.tap(find.widgetWithText(TextButton, 'Media preview'));
+        await tester.pumpAndSettle();
+        expect(find.text('Playback unavailable'), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
         // Download button must remain completely visible and usable
         expect(find.text('Download Now'), findsOneWidget);
       },

@@ -4,10 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/text_styles.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/inset_sheet.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/log_entry.dart';
 import '../../../providers/log_provider.dart';
-import '../../../core/widgets/skeleton.dart';
 import '../../../core/utils/notification_helper.dart';
 
 /// Modal bottom sheet displaying logs scoped to an individual download.
@@ -36,10 +37,10 @@ class DownloadLogSheet extends ConsumerStatefulWidget {
     String? status,
     String? url,
   }) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+    return showGrablyticInsetSheet<void>(
+      context,
+      title: 'Live logs',
+      subtitle: status == null ? title : '$title · $status',
       builder: (ctx) => DownloadLogSheet(
         downloadId: downloadId,
         title: title,
@@ -65,17 +66,15 @@ class _DownloadLogSheetState extends ConsumerState<DownloadLogSheet> {
   bool _autoScroll = true;
   bool _isLoadingDisk = false;
   List<LogEntry> _diskFallbackEntries = [];
-  int? _expandedIndex;
-  // Loop-3: batch live updates at ~2 Hz (was setState per log event) and
-  // cap rendered rows — a 500-row RichText rebuild at tens of Hz janked.
+  bool _showSearch = false;
   Timer? _batch;
-  static const int _maxRenderedRows = 200;
 
   @override
   void initState() {
     super.initState();
     _subscribeToStream();
     _checkAndLoadDiskLogs();
+    _scrollToBottom();
   }
 
   void _subscribeToStream() {
@@ -156,7 +155,9 @@ class _DownloadLogSheetState extends ConsumerState<DownloadLogSheet> {
 
     DateTime ts = DateTime.now();
     try {
-      final match = RegExp(r'^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?)\]').firstMatch(line);
+      final match = RegExp(
+        r'^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?)\]',
+      ).firstMatch(line);
       if (match != null) {
         ts = DateTime.parse(match.group(1)!.replaceFirst(' ', 'T'));
       }
@@ -189,10 +190,8 @@ class _DownloadLogSheetState extends ConsumerState<DownloadLogSheet> {
     // piled overlapping animations at tens of Hz. Instant follow is calmer
     // and cheaper; the full log stays available via scrollback/copy.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.jumpTo(
-          _scrollController.position.maxScrollExtent,
-        );
+      if (mounted && _autoScroll && _scrollController.hasClients) {
+        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
       }
     });
   }
@@ -214,7 +213,8 @@ class _DownloadLogSheetState extends ConsumerState<DownloadLogSheet> {
     }
 
     return entries.where((e) {
-      if (_selectedFilter != _LogFilter.all && e.level.name != _selectedFilter.name) {
+      if (_selectedFilter != _LogFilter.all &&
+          e.level.name != _selectedFilter.name) {
         return false;
       }
       if (_searchQuery.isNotEmpty &&
@@ -227,493 +227,157 @@ class _DownloadLogSheetState extends ConsumerState<DownloadLogSheet> {
 
   void _copyAllLogs(List<LogEntry> entries) {
     if (entries.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        styledSnackBar(context, 'No logs to copy'),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(styledSnackBar(context, 'No logs to copy'));
       return;
     }
     final fullText = entries.map((e) => e.formattedLine).join('\n');
     Clipboard.setData(ClipboardData(text: fullText));
     ScaffoldMessenger.of(context).showSnackBar(
-      styledSnackBar(context, 'Copied ${entries.length} log lines to clipboard'),
+      styledSnackBar(
+        context,
+        'Copied ${entries.length} log lines to clipboard',
+      ),
     );
   }
 
-  Color _levelColor(LogLevel level, ColorScheme cs) {
-    switch (level) {
-      case LogLevel.debug:
-        return Colors.grey.shade400;
-      case LogLevel.info:
-        return Colors.blue.shade300;
-      case LogLevel.warn:
-        return Colors.orange.shade300;
-      case LogLevel.error:
-        return Colors.red.shade400;
-      case LogLevel.fatal:
-        return Colors.purple.shade300;
-    }
-  }
-
-  Color _levelFilterColor(_LogFilter filter, ColorScheme cs) {
-    switch (filter) {
-      case _LogFilter.all:
-        return cs.onSurface;
-      case _LogFilter.debug:
-        return Colors.grey.shade400;
-      case _LogFilter.info:
-        return Colors.blue.shade300;
-      case _LogFilter.warn:
-        return Colors.orange.shade300;
-      case _LogFilter.error:
-        return Colors.red.shade400;
-      case _LogFilter.fatal:
-        return Colors.purple.shade300;
-    }
-  }
-
-  Color _statusColor(String? status, ColorScheme cs) {
-    switch (status?.toLowerCase()) {
-      case 'downloading':
-        return cs.primary;
-      case 'completed':
-        return Colors.green.shade400;
-      case 'error':
-        return cs.error;
-      case 'queued':
-      case 'pending':
-        return Colors.amber.shade400;
-      default:
-        return cs.outline;
-    }
-  }
+  Color _levelColor(LogLevel level) => switch (level) {
+    LogLevel.debug => GrablyticLogColors.timestamp,
+    LogLevel.info => GrablyticLogColors.info(Brightness.dark),
+    LogLevel.warn => GrablyticLogColors.warning(Brightness.dark),
+    LogLevel.error || LogLevel.fatal => GrablyticLogColors.terminalError,
+  };
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final tt = Theme.of(context).textTheme;
+    final theme = Theme.of(context);
     final entries = _getEntries();
-    final height = MediaQuery.of(context).size.height * 0.85;
-
-    return Container(
-      height: height,
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        boxShadow: const [
-          BoxShadow(color: Colors.black26, blurRadius: 10, offset: Offset(0, -2)),
-        ],
-      ),
+    return Padding(
+      padding: const EdgeInsets.all(GrablyticSpacing.md),
       child: Column(
         children: [
-          // Drag handle
-          Center(
-            child: Container(
-              margin: const EdgeInsets.only(top: 10, bottom: 8),
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: cs.outlineVariant,
-                borderRadius: BorderRadius.circular(2),
+          if (_showSearch)
+            TextField(
+              controller: _searchController,
+              decoration: const InputDecoration(
+                hintText: 'Filter log messages',
+                prefixIcon: Icon(Icons.search),
               ),
+              onChanged: (value) => setState(() => _searchQuery = value),
             ),
-          ),
-
-          // Header
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Row(
-              children: [
-                const Icon(Icons.terminal, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.title,
-                        style: tt.titleMedium?.copyWith(fontWeight: FontWeight.bold),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Row(
-                        children: [
-                          if (widget.status != null) ...[
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: _statusColor(widget.status, cs).withAlpha(40),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                  color: _statusColor(widget.status, cs).withAlpha(120),
-                                  width: 0.8,
-                                ),
-                              ),
-                              child: Text(
-                                widget.status!.toUpperCase(),
-                                style: tt.mono.copyWith(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: _statusColor(widget.status, cs),
-                                  fontFeatures: const [FontFeature.tabularFigures()],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          Flexible(
-                            child: GestureDetector(
-                              onTap: () {
-                                Clipboard.setData(ClipboardData(text: widget.downloadId));
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  styledSnackBar(context, 'Download ID copied to clipboard'),
-                                );
-                              },
-                              child: Text(
-                                'ID: ${widget.downloadId.length > 12 ? '${widget.downloadId.substring(0, 12)}…' : widget.downloadId}',
-                                style: tt.mono.copyWith(
-                                  fontSize: 11,
-                                  color: cs.onSurfaceVariant,
-                                  decoration: TextDecoration.underline,
-                                  fontFeatures: const [FontFeature.tabularFigures()],
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: Icon(
-                    Icons.copy,
-                    size: 18,
-                    color: entries.isNotEmpty
-                        ? null
-                        : cs.onSurface.withValues(alpha: 0.38),
-                  ),
-                  tooltip: entries.isNotEmpty ? 'Copy all logs' : 'No logs to copy',
-                  onPressed: entries.isNotEmpty ? () => _copyAllLogs(entries) : null,
-                ),
-                IconButton(
-                  icon: Icon(
-                    _autoScroll ? Icons.vertical_align_bottom : Icons.pause,
-                    size: 18,
-                    color: _autoScroll ? cs.primary : cs.outline,
-                  ),
-                  tooltip: _autoScroll ? 'Autoscroll enabled' : 'Autoscroll paused',
-                  onPressed: () => setState(() => _autoScroll = !_autoScroll),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close, size: 18),
-                  tooltip: 'Close',
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-              ],
-            ),
-          ),
-
-          const Divider(height: 1),
-
-          // Filter row: search + level chips
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _searchController,
-                    decoration: InputDecoration(
-                      hintText: 'Filter log messages…',
-                      prefixIcon: const Icon(Icons.search, size: 18),
-                      suffixIcon: _searchQuery.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.clear, size: 16),
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() => _searchQuery = '');
-                              },
-                            )
-                          : null,
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    onChanged: (v) => setState(() => _searchQuery = v),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                PopupMenuButton<_LogFilter>(
-                  tooltip: 'Filter by level',
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(
-                      color: cs.outlineVariant.withValues(alpha: 0.25),
-                    ),
-                  ),
-                  color: cs.surfaceContainerHigh,
-                  elevation: 3,
-                  icon: Icon(
-                    Icons.filter_list,
-                    size: 20,
-                    color: _selectedFilter != _LogFilter.all ? cs.primary : cs.outline,
-                  ),
-                  onSelected: (filter) => setState(() => _selectedFilter = filter),
-                  itemBuilder: (ctx) => [
-                    PopupMenuItem(
-                      value: _LogFilter.all,
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.done_all,
-                            size: 16,
-                            color: _selectedFilter == _LogFilter.all
-                                ? cs.primary
-                                : cs.outline.withValues(alpha: 0.6),
-                          ),
-                          const SizedBox(width: 10),
-                          const Text('ALL LEVELS'),
-                        ],
-                      ),
-                    ),
-                    const PopupMenuDivider(),
-                    for (final filter in _LogFilter.values.where((f) => f != _LogFilter.all))
-                      PopupMenuItem(
-                        value: filter,
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: _levelFilterColor(filter, cs),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              filter.name.toUpperCase(),
-                              style: TextStyle(
-                                color: _levelFilterColor(filter, cs),
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          // Log list / content area
           Expanded(
-            child: _isLoadingDisk
-                ? const HistorySkeleton(itemCount: 4)
-                : entries.isEmpty
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(GrablyticRadii.md),
+              child: ColoredBox(
+                color: GrablyticLogColors.terminal,
+                child: _isLoadingDisk
+                    ? const Center(child: CircularProgressIndicator())
+                    : entries.isEmpty
                     ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: cs.primary.withValues(alpha: 0.08),
-                              ),
-                              child: Icon(
-                                Icons.terminal_rounded,
-                                size: 36,
-                                color: cs.primary,
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              'No logs recorded for this download yet',
-                              style: tt.bodyMedium?.copyWith(
-                                color: cs.onSurface,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Logs appear here as the engine processes the download.',
-                              style: tt.labelSmall?.copyWith(color: cs.outline),
-                            ),
-                          ],
+                        child: Text(
+                          'No matching logs',
+                          style: theme.textTheme.mono.copyWith(
+                            color: GrablyticLogColors.terminalText,
+                          ),
                         ),
                       )
-                    : Container(
-                        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withAlpha(220),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: cs.outlineVariant.withAlpha(60)),
-                        ),
-                        child: Column(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Row(
-                                children: [
-                                  Row(
-                                    children: [
-                                      Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: const BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: Color(0xFFFF5F56),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: const BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: Color(0xFFFFBD2E),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: const BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: Color(0xFF27C93F),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    'CONSOLE',
-                                    style: tt.mono.copyWith(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      letterSpacing: 1.1,
-                                      color: Colors.white54,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  Text(
-                                    entries.length > _maxRenderedRows
-                                        ? 'Last $_maxRenderedRows of ${entries.length} lines'
-                                        : '${entries.length} lines',
-                                    style: tt.mono.copyWith(
-                                      fontSize: 9.5,
-                                      color: Colors.grey.shade500,
-                                      fontFeatures: const [FontFeature.tabularFigures()],
-                                    ),
-                                  ),
-                                ],
+                    : NotificationListener<ScrollNotification>(
+                        onNotification: (event) {
+                          if (event is ScrollUpdateNotification &&
+                                  event.dragDetails != null ||
+                              event is UserScrollNotification) {
+                            _autoScroll = event.metrics.extentAfter < 32;
+                          }
+                          return false;
+                        },
+                        child: ListView.builder(
+                          controller: _scrollController,
+                          padding: const EdgeInsets.all(GrablyticSpacing.md),
+                          itemCount: entries.length,
+                          itemBuilder: (context, index) {
+                            final entry = entries[index];
+                            final time = entry.timestamp
+                                .toLocal()
+                                .toIso8601String()
+                                .substring(11, 19);
+                            return Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: GrablyticSpacing.xs,
                               ),
-                            ),
-                            const Divider(height: 1, color: Colors.white12),
-                            const SizedBox(height: 6),
-                            Expanded(
-                              child: ListView.builder(
-                                controller: _scrollController,
-                                // Loop-3 clamp: render the tail only. The full
-                                // list stays in the buffer for copy/search.
-                                itemCount: entries.length > _maxRenderedRows
-                                    ? _maxRenderedRows
-                                    : entries.length,
-                                itemBuilder: (context, index) {
-                                  final entry = entries[
-                                      entries.length -
-                                          (entries.length > _maxRenderedRows
-                                              ? _maxRenderedRows
-                                              : entries.length) +
-                                          index];
-                            final isExpanded = _expandedIndex == index;
-                            final col = _levelColor(entry.level, cs);
-
-                            final t = entry.timestamp.toLocal();
-                            String two(int n) => n.toString().padLeft(2, '0');
-                            final timeStr =
-                                '${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
-
-                            return InkWell(
-                              onTap: () {
-                                setState(() {
-                                  _expandedIndex = isExpanded ? null : index;
-                                });
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 2.5),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                              child: Text.rich(
+                                TextSpan(
                                   children: [
-                                    RichText(
-                                      text: TextSpan(
-                                        style: tt.mono.copyWith(
-                                          fontSize: 11.5,
-                                          height: 1.35,
-                                          color: Colors.white70,
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                        ),
-                                        children: [
-                                          TextSpan(
-                                            text: '[$timeStr] ',
-                                            style: TextStyle(color: Colors.grey.shade500),
-                                          ),
-                                          TextSpan(
-                                            text: '[${entry.level.name.toUpperCase()}] ',
-                                            style: TextStyle(
-                                              color: col,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                          TextSpan(
-                                            text: '[${entry.logger}] ',
-                                            style: TextStyle(color: Colors.blueGrey.shade300),
-                                          ),
-                                          TextSpan(
-                                            text: entry.message,
-                                            style: TextStyle(
-                                              color: entry.level == LogLevel.error ||
-                                                      entry.level == LogLevel.fatal
-                                                  ? Colors.red.shade200
-                                                  : Colors.white,
-                                            ),
-                                          ),
-                                        ],
+                                    TextSpan(
+                                      text: '$time ',
+                                      style: const TextStyle(
+                                        color: GrablyticLogColors.timestamp,
                                       ),
                                     ),
-                                    if (entry.exception != null &&
-                                        (isExpanded || entry.level == LogLevel.error)) ...[
-                                      const SizedBox(height: 2),
-                                      Padding(
-                                        padding: const EdgeInsets.only(left: 12),
-                                        child: Text(
-                                          '⚠ ${entry.exception}',
-                                          style: tt.mono.copyWith(
-                                            fontSize: 10.5,
-                                            color: Colors.red.shade300,
-                                            height: 1.3,
-                                          ),
-                                        ),
+                                    TextSpan(
+                                      text:
+                                          '${entry.level.name.toUpperCase()} ',
+                                      style: TextStyle(
+                                        color: _levelColor(entry.level),
                                       ),
-                                    ],
+                                    ),
+                                    TextSpan(
+                                      text:
+                                          '[${entry.logger}] ${entry.message}'
+                                          '${entry.exception == null ? '' : '\n${entry.exception}'}',
+                                    ),
                                   ],
+                                ),
+                                style: theme.textTheme.mono.copyWith(
+                                  color: GrablyticLogColors.terminalText,
                                 ),
                               ),
                             );
                           },
                         ),
-                              ),
-                            ],
-                          ),
-                        ),
+                      ),
+              ),
+            ),
+          ),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              IconButton(
+                tooltip: 'Search logs',
+                onPressed: () => setState(() {
+                  _showSearch = !_showSearch;
+                  if (!_showSearch) {
+                    _searchController.clear();
+                    _searchQuery = '';
+                  }
+                }),
+                icon: const Icon(Icons.search),
+              ),
+              PopupMenuButton<_LogFilter>(
+                tooltip: 'Filter by level',
+                icon: const Icon(Icons.filter_list),
+                initialValue: _selectedFilter,
+                onSelected: (filter) =>
+                    setState(() => _selectedFilter = filter),
+                itemBuilder: (context) => [
+                  for (final filter in _LogFilter.values)
+                    PopupMenuItem(value: filter, child: Text(filter.name)),
+                ],
+              ),
+              IconButton(
+                tooltip: 'Follow live logs',
+                onPressed: () {
+                  _autoScroll = true;
+                  _scrollToBottom();
+                },
+                icon: const Icon(Icons.vertical_align_bottom),
+              ),
+              TextButton(
+                onPressed: entries.isEmpty ? null : () => _copyAllLogs(entries),
+                child: const Text('Copy logs'),
+              ),
+            ],
           ),
         ],
       ),

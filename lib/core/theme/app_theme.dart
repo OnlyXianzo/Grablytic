@@ -4,22 +4,22 @@ class GrablyticColors {
   GrablyticColors._();
 
   // Light tokens — Earth & Ethos
-  static const lightSurface = Color(0xFFfdf9f6);
+  static const lightSurface = Color(0xFFFCF9F5);
   static const lightSurfaceDim = Color(0xFFddd9d6);
   static const lightSurfaceBright = Color(0xFFfdf9f6);
   static const lightSurfaceContainerLowest = Color(0xFFffffff);
   static const lightSurfaceContainerLow = Color(0xFFf7f3f0);
-  static const lightSurfaceContainer = Color(0xFFf1edea);
+  static const lightSurfaceContainer = Color(0xFFEFE9E3);
   static const lightSurfaceContainerHigh = Color(0xFFebe7e4);
   static const lightSurfaceContainerHighest = Color(0xFFe5e2df);
-  static const lightOnSurface = Color(0xFF1c1b1a);
-  static const lightOnSurfaceVariant = Color(0xFF54433f);
+  static const lightOnSurface = Color(0xFF211E1B);
+  static const lightOnSurfaceVariant = Color(0xFF665C55);
   static const lightInverseSurface = Color(0xFF31302f);
   static const lightInverseOnSurface = Color(0xFFf4f0ed);
   static const lightOutline = Color(0xFF87736e);
-  static const lightOutlineVariant = Color(0xFFd9c1bc);
+  static const lightOutlineVariant = Color(0xFFDFD6CE);
   static const lightSurfaceTint = Color(0xFF934938);
-  static const lightPrimary = Color(0xFF7d3929);
+  static const lightPrimary = Color(0xFF803E2B);
   static const lightOnPrimary = Color(0xFFffffff);
   static const lightPrimaryContainer = Color(0xFF9b503e);
   static const lightOnPrimaryContainer = Color(0xFFffdcd4);
@@ -28,11 +28,11 @@ class GrablyticColors {
   static const lightOnSecondary = Color(0xFFffffff);
   static const lightSecondaryContainer = Color(0xFFe0dfdf);
   static const lightOnSecondaryContainer = Color(0xFF626363);
-  static const lightTertiary = Color(0xFF00584a);
+  static const lightTertiary = Color(0xFF236C58);
   static const lightOnTertiary = Color(0xFFffffff);
   static const lightTertiaryContainer = Color(0xFF007361);
   static const lightOnTertiaryContainer = Color(0xFF9bf5de);
-  static const lightError = Color(0xFFba1a1a);
+  static const lightError = Color(0xFFB52E32);
   static const lightOnError = Color(0xFFffffff);
   static const lightErrorContainer = Color(0xFFffdad6);
   static const lightOnErrorContainer = Color(0xFF93000a);
@@ -48,7 +48,7 @@ class GrablyticColors {
   static const lightTertiaryFixedDim = Color(0xFF7ed7c1);
   static const lightOnTertiaryFixed = Color(0xFF00201a);
   static const lightOnTertiaryFixedVariant = Color(0xFF005143);
-  static const lightBackground = Color(0xFFfdf9f6);
+  static const lightBackground = Color(0xFFFAF7F3);
   static const lightOnBackground = Color(0xFF1c1b1a);
   static const lightSurfaceVariant = Color(0xFFe5e2df);
 
@@ -125,6 +125,11 @@ class AppTheme {
       errorContainer: GrablyticColors.lightErrorContainer,
       onErrorContainer: GrablyticColors.lightOnErrorContainer,
       surface: GrablyticColors.lightSurface,
+      surfaceContainerLowest: GrablyticColors.lightSurfaceContainerLowest,
+      surfaceContainerLow: GrablyticColors.lightSurfaceContainerLow,
+      surfaceContainer: GrablyticColors.lightSurfaceContainer,
+      surfaceContainerHigh: GrablyticColors.lightSurfaceContainerHigh,
+      surfaceContainerHighest: GrablyticColors.lightSurfaceContainerHighest,
       onSurface: GrablyticColors.lightOnSurface,
       onSurfaceVariant: GrablyticColors.lightOnSurfaceVariant,
       outline: GrablyticColors.lightOutline,
@@ -137,7 +142,7 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: GrablyticColors.lightSurface,
+      scaffoldBackgroundColor: GrablyticColors.lightBackground,
       textTheme: _buildTextTheme(colorScheme),
     );
   }
@@ -162,6 +167,11 @@ class AppTheme {
       errorContainer: GrablyticColors.darkErrorContainer,
       onErrorContainer: GrablyticColors.darkOnErrorContainer,
       surface: GrablyticColors.darkSurface,
+      surfaceContainerLowest: GrablyticColors.darkSurfaceContainerLowest,
+      surfaceContainerLow: GrablyticColors.darkSurfaceContainerLow,
+      surfaceContainer: GrablyticColors.darkSurfaceContainer,
+      surfaceContainerHigh: GrablyticColors.darkSurfaceContainerHigh,
+      surfaceContainerHighest: GrablyticColors.darkSurfaceContainerHighest,
       onSurface: GrablyticColors.darkOnSurface,
       onSurfaceVariant: GrablyticColors.darkOnSurfaceVariant,
       outline: GrablyticColors.darkOutline,
@@ -273,6 +283,9 @@ class GrablyticSpacing {
   static const double xl = 20;
   static const double xxl = 24;
   static const double xxxl = 32;
+
+  static double pageInset(BuildContext context) =>
+      MediaQuery.sizeOf(context).width <= 360 ? lg : xl;
 }
 
 /// Corner-radius scale (dp) shared by all redesign components and screens.
@@ -286,6 +299,21 @@ class GrablyticRadii {
   static const double xl = 20;
   static const double xxl = 24;
   static const double sheet = 28;
+  static const double insetSheetTop = 26;
+  static const double pill = 999;
+}
+
+class GrablyticMotion {
+  GrablyticMotion._();
+
+  static const drawerEntrance = Duration(milliseconds: 220);
+  static const drawerResize = Duration(milliseconds: 250);
+  static const navigation = Duration(milliseconds: 250);
+  static const progress = Duration(milliseconds: 450);
+  static const curve = Curves.easeOutCubic;
+
+  static Duration duration(BuildContext context, Duration duration) =>
+      MediaQuery.disableAnimationsOf(context) ? Duration.zero : duration;
 }
 
 /// Log-level hues shared by the live overlay, log sheet and log viewer.
@@ -294,12 +322,16 @@ class GrablyticRadii {
 class GrablyticLogColors {
   GrablyticLogColors._();
 
+  static const terminal = Color(0xFF25221F);
+  static const terminalText = Color(0xFFF4EEE7);
+  static const timestamp = Color(0xFFC2B5A9);
+  static const terminalError = Color(0xFFFFB4AB);
+
   static Color info(Brightness brightness) => brightness == Brightness.dark
       ? const Color(0xFF8AB4F8)
       : const Color(0xFF0B57D0);
 
-  static Color warning(Brightness brightness) =>
-      brightness == Brightness.dark
+  static Color warning(Brightness brightness) => brightness == Brightness.dark
       ? const Color(0xFFF2C879)
       : const Color(0xFF8A4D00);
 }

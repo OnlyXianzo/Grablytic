@@ -69,6 +69,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final advanced = find.text('Advanced options');
+    await tester.ensureVisible(advanced);
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
   }
 
   test('reset clears all newly added picker session overrides', () {

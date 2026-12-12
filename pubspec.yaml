@@ -99,8 +99,12 @@ flutter:
     - assets/brand/variants/grablytic_logo_mark_144x144.png
     - assets/brand/variants/grablytic_logo_mark_192x192.png
     - assets/branding/Grablytic-logo.png
+    - assets/fonts/OFL-JetBrainsMono.txt
 
   fonts:
+    - family: JetBrainsMonoNL
+      fonts:
+        - asset: assets/fonts/JetBrainsMonoNL-Regular.ttf
     - family: BricolageGrotesque
       fonts:
         - asset: assets/fonts/BricolageGrotesque.ttf

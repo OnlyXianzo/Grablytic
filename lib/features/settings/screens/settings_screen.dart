@@ -1,3 +1,5 @@
+import '../widgets/settings_components.dart';
+import '../../../core/theme/app_theme.dart';
 import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
@@ -50,7 +52,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _matches(String title, String subtitle) {
     if (_query.isEmpty) return true;
     final q = _query.toLowerCase();
-    return title.toLowerCase().contains(q) || subtitle.toLowerCase().contains(q);
+    return title.toLowerCase().contains(q) ||
+        subtitle.toLowerCase().contains(q);
   }
 
   @override
@@ -62,17 +65,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
+          padding: EdgeInsets.fromLTRB(
+            GrablyticSpacing.pageInset(context),
+            GrablyticSpacing.lg,
+            GrablyticSpacing.pageInset(context),
+            100,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Settings',
-                style: textTheme.headlineSmall?.copyWith(
-                  color: colorScheme.primary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+              Text('Settings', style: textTheme.pageHeading),
               const SizedBox(height: 16),
               Semantics(
                 label: 'Search settings',
@@ -97,10 +99,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       borderRadius: BorderRadius.circular(12),
                       borderSide: BorderSide.none,
                     ),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
                   ),
                   style: textTheme.bodyMedium,
-                  onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+                  onChanged: (v) =>
+                      setState(() => _query = v.trim().toLowerCase()),
                 ),
               ),
               const SizedBox(height: 24),
@@ -110,11 +116,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               if (_matches('General', 'Auto-start and defaults') ||
                   _matches('Storage', settings.downloadPath) ||
                   _matches('Network and speed', 'Wi-Fi only, turbo, proxy') ||
-                  _matches('Media and subtitles', 'Subtitles, SponsorBlock, thumbnails') ||
-                  _matches('Automation', 'Schedules, sources, command templates'))
-                _SettingsSection(
+                  _matches(
+                    'Media and subtitles',
+                    'Subtitles, SponsorBlock, thumbnails',
+                  ) ||
+                  _matches(
+                    'Automation',
+                    'Schedules, sources, command templates',
+                  ))
+                SettingsGroup(
                   title: 'Downloads',
-                  icon: Icons.download_outlined,
                   children: [
                     if (_matches('General', 'Auto-start and defaults'))
                       _SettingNavItem(
@@ -124,7 +135,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         colorScheme: colorScheme,
                         onTap: () {
                           Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const GeneralSettingsScreen()),
+                            MaterialPageRoute(
+                              builder: (_) => const GeneralSettingsScreen(),
+                            ),
                           );
                         },
                       ),
@@ -136,11 +149,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         colorScheme: colorScheme,
                         onTap: () {
                           Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const StorageSettingsScreen()),
+                            MaterialPageRoute(
+                              builder: (_) => const StorageSettingsScreen(),
+                            ),
                           );
                         },
                       ),
-                    if (_matches('Network and speed', 'Wi-Fi only, turbo, proxy'))
+                    if (_matches(
+                      'Network and speed',
+                      'Wi-Fi only, turbo, proxy',
+                    ))
                       _SettingNavItem(
                         icon: Icons.speed,
                         title: 'Network and speed',
@@ -148,11 +166,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         colorScheme: colorScheme,
                         onTap: () {
                           Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const NetworkSettingsScreen()),
+                            MaterialPageRoute(
+                              builder: (_) => const NetworkSettingsScreen(),
+                            ),
                           );
                         },
                       ),
-                    if (_matches('Media and subtitles', 'Subtitles, SponsorBlock, thumbnails'))
+                    if (_matches(
+                      'Media and subtitles',
+                      'Subtitles, SponsorBlock, thumbnails',
+                    ))
                       _SettingNavItem(
                         icon: Icons.movie_filter_outlined,
                         title: 'Media and subtitles',
@@ -160,11 +183,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         colorScheme: colorScheme,
                         onTap: () {
                           Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const MediaSettingsScreen()),
+                            MaterialPageRoute(
+                              builder: (_) => const MediaSettingsScreen(),
+                            ),
                           );
                         },
                       ),
-                    if (_matches('Automation', 'Schedules, sources, command templates'))
+                    if (_matches(
+                      'Automation',
+                      'Schedules, sources, command templates',
+                    ))
                       _SettingNavItem(
                         icon: Icons.auto_mode,
                         title: 'Automation',
@@ -172,7 +200,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         colorScheme: colorScheme,
                         onTap: () {
                           Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => const AutomationSettingsScreen()),
+                            MaterialPageRoute(
+                              builder: (_) => const AutomationSettingsScreen(),
+                            ),
                           );
                         },
                       ),
@@ -183,11 +213,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   _matches('Link Saver', 'Saved offline links') ||
                   _matches('Cookies', 'Site logins for members-only content') ||
                   _matches('Packages & Updates', settings.updateChannel) ||
-                  _matches('System & Diagnostics', 'Logs, crash reporting, diagnostics, about') ||
+                  _matches(
+                    'System & Diagnostics',
+                    'Logs, crash reporting, diagnostics, about',
+                  ) ||
                   _matches('Report a problem', 'Help and feedback'))
-                _SettingsSection(
+                SettingsGroup(
                   title: 'App',
-                  icon: Icons.apps_outlined,
                   children: [
                     if (_matches('Appearance', 'Theme and grid view'))
                       _SettingNavItem(
@@ -231,7 +263,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           );
                         },
                       ),
-                    if (_matches('Cookies', 'Site logins for members-only content'))
+                    if (_matches(
+                      'Cookies',
+                      'Site logins for members-only content',
+                    ))
                       _SettingNavItem(
                         icon: Icons.cookie_outlined,
                         title: 'Cookies',
@@ -266,10 +301,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         subtitle: 'Help & feedback',
                         colorScheme: colorScheme,
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => const ReportProblemScreen()),
+                          MaterialPageRoute(
+                            builder: (_) => const ReportProblemScreen(),
+                          ),
                         ),
                       ),
-                    if (_matches('System & Diagnostics', 'Logs, crash reporting, diagnostics, about'))
+                    if (_matches(
+                      'System & Diagnostics',
+                      'Logs, crash reporting, diagnostics, about',
+                    ))
                       _SettingNavItem(
                         icon: Icons.info_outline,
                         title: 'System & Diagnostics',
@@ -283,28 +323,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           );
                         },
                       ),
-                ],
-              ),
+                  ],
+                ),
 
               if (_query.isNotEmpty &&
                   !_matches('General', 'Auto-start and defaults') &&
                   !_matches('Storage', settings.downloadPath) &&
                   !_matches('Network and speed', 'Wi-Fi only, turbo, proxy') &&
-                  !_matches('Media and subtitles', 'Subtitles, SponsorBlock, thumbnails') &&
-                  !_matches('Automation', 'Schedules, sources, command templates') &&
+                  !_matches(
+                    'Media and subtitles',
+                    'Subtitles, SponsorBlock, thumbnails',
+                  ) &&
+                  !_matches(
+                    'Automation',
+                    'Schedules, sources, command templates',
+                  ) &&
                   !_matches('Appearance', 'Theme and grid view') &&
                   !_matches('Permissions', 'Notifications and background') &&
                   !_matches('Link Saver', 'Saved offline links') &&
-                  !_matches('Cookies', 'Site logins for members-only content') &&
+                  !_matches(
+                    'Cookies',
+                    'Site logins for members-only content',
+                  ) &&
                   !_matches('Packages & Updates', settings.updateChannel) &&
-                  !_matches('System & Diagnostics', 'Logs, crash reporting, diagnostics, about') &&
+                  !_matches(
+                    'System & Diagnostics',
+                    'Logs, crash reporting, diagnostics, about',
+                  ) &&
                   !_matches('Report a problem', 'Help and feedback'))
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 24),
                   child: Center(
                     child: Text(
                       'No settings match “$_query”',
-                      style: textTheme.bodyMedium?.copyWith(color: colorScheme.outline),
+                      style: textTheme.bodyMedium?.copyWith(
+                        color: colorScheme.outline,
+                      ),
                     ),
                   ),
                 ),
@@ -352,9 +406,8 @@ class PermissionsSettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
         children: [
-          _SettingsSection(
+          SettingsGroup(
             title: 'Permissions',
-            icon: Icons.security,
             children: [
               _SettingSwitch(
                 icon: Icons.notifications_outlined,
@@ -381,7 +434,10 @@ class PermissionsSettingsScreen extends ConsumerWidget {
                     if (!context.mounted) return;
                     if (!granted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        styledSnackBar(context, 'Notification permission is required for queue reminders'),
+                        styledSnackBar(
+                          context,
+                          'Notification permission is required for queue reminders',
+                        ),
                       );
                       return;
                     }
@@ -417,9 +473,8 @@ class AppearanceSettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
         children: [
-          _SettingsSection(
+          SettingsGroup(
             title: 'Appearance',
-            icon: Icons.palette_outlined,
             children: [
               _SettingThemeSelector(
                 currentTheme: settings.themeMode,
@@ -429,9 +484,8 @@ class AppearanceSettingsScreen extends ConsumerWidget {
               ),
               _SettingLogoSelector(
                 currentLogo: settings.logoVariant,
-                onChanged: (variant) => ref
-                    .read(settingsProvider.notifier)
-                    .setLogoVariant(variant),
+                onChanged: (variant) =>
+                    ref.read(settingsProvider.notifier).setLogoVariant(variant),
                 colorScheme: colorScheme,
               ),
               _SettingSwitch(
@@ -463,9 +517,8 @@ class GeneralSettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
         children: [
-          _SettingsSection(
+          SettingsGroup(
             title: 'General & Interface',
-            icon: Icons.tune,
             children: [
               _SettingSwitch(
                 icon: Icons.share_outlined,
@@ -498,9 +551,8 @@ class StorageSettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
         children: [
-          _SettingsSection(
+          SettingsGroup(
             title: 'Directories & Storage',
-            icon: Icons.folder_outlined,
             children: [
               _SettingNavItem(
                 icon: Icons.folder_outlined,
@@ -608,9 +660,8 @@ class NetworkSettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
         children: [
-          _SettingsSection(
+          SettingsGroup(
             title: 'Network & Acceleration',
-            icon: Icons.speed,
             children: [
               _SettingSwitch(
                 icon: Icons.cloud_outlined,
@@ -701,11 +752,15 @@ class NetworkSettingsScreen extends ConsumerWidget {
                   );
                   if (picked != null && context.mounted) {
                     try {
-                      await ref.read(settingsProvider.notifier).setProxy(picked.isEmpty ? null : picked);
+                      await ref
+                          .read(settingsProvider.notifier)
+                          .setProxy(picked.isEmpty ? null : picked);
                     } catch (_) {
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Could not store proxy securely.')),
+                          const SnackBar(
+                            content: Text('Could not store proxy securely.'),
+                          ),
                         );
                       }
                     }
@@ -775,9 +830,8 @@ class MediaSettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
         children: [
-          _SettingsSection(
+          SettingsGroup(
             title: 'Media & Subtitles',
-            icon: Icons.movie_filter_outlined,
             children: [
               _SettingNavItem(
                 icon: Icons.closed_caption_outlined,
@@ -861,9 +915,8 @@ class AutomationSettingsScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
         children: [
-          _SettingsSection(
+          SettingsGroup(
             title: 'Automation & Scheduling',
-            icon: Icons.auto_mode,
             children: [
               _SettingNavItem(
                 icon: Icons.schedule,
@@ -921,7 +974,10 @@ class AutomationSettingsScreen extends ConsumerWidget {
                     if (!context.mounted) return;
                     if (!granted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        styledSnackBar(context, 'Notification permission is required for queue reminders'),
+                        styledSnackBar(
+                          context,
+                          'Notification permission is required for queue reminders',
+                        ),
                       );
                       return;
                     }
@@ -1053,7 +1109,8 @@ class SystemSettingsScreen extends ConsumerStatefulWidget {
   const SystemSettingsScreen({super.key});
 
   @override
-  ConsumerState<SystemSettingsScreen> createState() => _SystemSettingsScreenState();
+  ConsumerState<SystemSettingsScreen> createState() =>
+      _SystemSettingsScreenState();
 }
 
 class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
@@ -1062,7 +1119,9 @@ class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
   @override
   void initState() {
     super.initState();
-    _autoCrashReporting = ref.read(sharedPreferencesProvider).getBool('auto_crash_reporting') ?? false;
+    _autoCrashReporting =
+        ref.read(sharedPreferencesProvider).getBool('auto_crash_reporting') ??
+        false;
   }
 
   @override
@@ -1074,9 +1133,8 @@ class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
         children: [
-          _SettingsSection(
+          SettingsGroup(
             title: 'System & Diagnostics',
-            icon: Icons.info_outline,
             children: [
               _SettingSwitch(
                 icon: Icons.bug_report,
@@ -1096,9 +1154,9 @@ class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
                 title: 'Send crash reports automatically',
                 subtitle: _autoCrashReporting
                     ? 'On. A captured crash is filed for you — still fully '
-                        'redacted, and only in builds that can post.'
+                          'redacted, and only in builds that can post.'
                     : 'Off. Crashes are saved on this device and offered on '
-                        'the next launch; nothing is uploaded.',
+                          'the next launch; nothing is uploaded.',
                 value: _autoCrashReporting,
                 onChanged: () async {
                   final enabled = !_autoCrashReporting;
@@ -1150,77 +1208,6 @@ class _SystemSettingsScreenState extends ConsumerState<SystemSettingsScreen> {
   }
 }
 
-class _SettingsSection extends StatelessWidget {
-  final String title;
-  final IconData? icon;
-  final List<Widget> children;
-
-  const _SettingsSection({
-    required this.title,
-    this.icon,
-    required this.children,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-            child: Row(
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 18, color: colorScheme.primary),
-                  const SizedBox(width: 8),
-                ],
-                Text(
-                  title,
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerLowest,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.25),
-              ),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (var i = 0; i < children.length; i++) ...[
-                  if (i > 0)
-                    Divider(
-                      height: 1,
-                      thickness: 1,
-                      indent: 56,
-                      endIndent: 16,
-                      color: colorScheme.outlineVariant.withValues(alpha: 0.15),
-                    ),
-                  children[i],
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _SettingSwitch extends StatelessWidget {
   final IconData icon;
   final String title;
@@ -1239,67 +1226,13 @@ class _SettingSwitch extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return Semantics(
-      label: '$title, $subtitle, ${value ? 'enabled' : 'disabled'}',
-      child: InkWell(
-        onTap: onChanged,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              Semantics(
-                label: title,
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: colorScheme.surfaceContainer,
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  child: Icon(icon, color: colorScheme.primary, size: 20),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: textTheme.bodyLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        )),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Switch.adaptive(
-                value: value,
-                onChanged: (_) => onChanged(),
-                activeTrackColor: colorScheme.primary,
-                inactiveTrackColor: colorScheme.surfaceContainerHighest,
-                thumbColor: WidgetStateProperty.resolveWith((states) {
-                  if (states.contains(WidgetState.selected)) {
-                    return colorScheme.onPrimary;
-                  }
-                  return colorScheme.outline;
-                }),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SettingsSwitchRow(
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
+    value: value,
+    onChanged: (_) => onChanged(),
+  );
 }
 
 class _SettingNavItem extends StatelessWidget {
@@ -1320,68 +1253,13 @@ class _SettingNavItem extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return Semantics(
-      button: true,
-      label: '$title, $subtitle',
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              Semantics(
-                label: title,
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: colorScheme.surfaceContainer,
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  child: Icon(icon, color: colorScheme.primary, size: 20),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: textTheme.bodyLarge?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        )),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: textTheme.labelSmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Semantics(
-                label: 'Navigate',
-                child:
-                    trailing ??
-                    Icon(
-                      Icons.chevron_right,
-                      color: colorScheme.outline,
-                      size: 20,
-                    ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SettingsRow(
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
+    onTap: onTap,
+    trailing: trailing ?? const Icon(Icons.chevron_right, size: 20),
+  );
 }
 
 class _SettingAction extends StatelessWidget {
@@ -1400,59 +1278,8 @@ class _SettingAction extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return Semantics(
-      button: true,
-      label: title,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            children: [
-              Semantics(
-                label: title,
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: colorScheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  child: Icon(icon, color: colorScheme.primary, size: 20),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: textTheme.bodyLarge?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle!,
-                        style: textTheme.labelSmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      SettingsRow(icon: icon, title: title, subtitle: subtitle, onTap: onTap);
 }
 
 class _SettingSelect<T> extends StatelessWidget {
@@ -1475,59 +1302,21 @@ class _SettingSelect<T> extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainer,
-              borderRadius: BorderRadius.circular(13),
-            ),
-            child: Icon(icon, color: colorScheme.primary, size: 20),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: textTheme.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          DropdownButton<T>(
-            value: value,
-            underline: const SizedBox.shrink(),
-            onChanged: onChanged,
-            dropdownColor: colorScheme.surfaceContainerHigh,
-            style: TextStyle(
-              color: colorScheme.primary,
-              fontWeight: FontWeight.w600,
-            ),
-            items: items,
-          ),
-        ],
+  Widget build(BuildContext context) => SettingsRow(
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
+    trailing: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 120),
+      child: DropdownButton<T>(
+        isExpanded: true,
+        value: value,
+        underline: const SizedBox.shrink(),
+        onChanged: onChanged,
+        items: items,
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// Simultaneous-download limit (queue gate). Default 2: one downloading
@@ -1810,14 +1599,12 @@ class _Aria2cSpeedFieldState extends State<_Aria2cSpeedField> {
             child: TextField(
               controller: _controller,
               style: TextStyle(
-                fontFamily: 'InstrumentSans',
                 fontSize: 14,
                 color: widget.colorScheme.onSurface,
               ),
               decoration: InputDecoration(
                 hintText: 'Unlimited',
                 hintStyle: TextStyle(
-                  fontFamily: 'InstrumentSans',
                   color: widget.colorScheme.onSurfaceVariant,
                   fontSize: 14,
                 ),
@@ -2002,22 +1789,10 @@ class _SettingLogoSelector extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
                 items: const [
-                  DropdownMenuItem(
-                    value: 'system',
-                    child: Text('System'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'dark',
-                    child: Text('Dark'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'light',
-                    child: Text('Light'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'legacy',
-                    child: Text('Legacy'),
-                  ),
+                  DropdownMenuItem(value: 'system', child: Text('System')),
+                  DropdownMenuItem(value: 'dark', child: Text('Dark')),
+                  DropdownMenuItem(value: 'light', child: Text('Light')),
+                  DropdownMenuItem(value: 'legacy', child: Text('Legacy')),
                 ],
               ),
             ),
@@ -2281,8 +2056,7 @@ class _PackagesSection extends ConsumerWidget {
             ok: aria2c.ok,
             version: aria2c.version,
             source: aria2c.source,
-            detail: aria2c.detail ??
-                'Multi-connection accelerated downloader',
+            detail: aria2c.detail ?? 'Multi-connection accelerated downloader',
             actionable: aria2c.isActionable,
           ),
           _SettingsBinaryInfo(

@@ -1,3 +1,5 @@
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/inset_sheet.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/widgets/thumb.dart';
@@ -131,11 +133,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
 
   // State for the in-app progressive preview.
   Map<String, dynamic>? _previewStream;
-  VideoPlayerController? _previewController;
-  bool _isPreviewInitializing = false;
-  bool _isPreviewPlaying = false;
-  bool _isPreviewUnavailable = false;
-
+  final _streamFilter = TextEditingController();
   static String normalizeCeiling(String? val) {
     if (val == null) return 'best';
     final v = val.toLowerCase().trim();
@@ -161,8 +159,9 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
     _saveDescription = session.saveDescription ?? settings.saveDescription;
     _saveThumbnails = session.saveThumbnails ?? settings.saveThumbnails;
     _fileNameTemplate = session.fileNameTemplate;
-    _customFileNameController =
-        TextEditingController(text: session.customFileName ?? '');
+    _customFileNameController = TextEditingController(
+      text: session.customFileName ?? '',
+    );
     _validateFileName();
 
     final cached = ExtractionCache.instance.get(widget.url);
@@ -176,11 +175,10 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
 
   @override
   void dispose() {
+    _streamFilter.dispose();
     _clipStartController.dispose();
     _clipEndController.dispose();
     _customFileNameController.dispose();
-    _previewController?.dispose();
-    _previewController = null;
     super.dispose();
   }
 
@@ -396,10 +394,8 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
         _previewStream = Map<String, dynamic>.from(
           result['preview_stream'] as Map,
         );
-        _isPreviewUnavailable = false;
       } else {
         _previewStream = null;
-        _isPreviewUnavailable = true;
       }
 
       final activePreset = ref.read(presetsProvider).activePreset;
@@ -487,104 +483,6 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
     if (mounted) setState(() => _isLoading = false);
   }
 
-  Future<void> _togglePreviewPlay() async {
-    if (_previewStream == null ||
-        _previewStream!['url'] == null ||
-        (_previewStream!['url'] as String).isEmpty) {
-      if (mounted) {
-        setState(() => _isPreviewUnavailable = true);
-      }
-      return;
-    }
-
-    if (_previewController != null && _previewController!.value.isInitialized) {
-      if (_previewController!.value.isPlaying) {
-        await _previewController!.pause();
-        if (mounted) setState(() => _isPreviewPlaying = false);
-      } else {
-        await _previewController!.play();
-        if (mounted) setState(() => _isPreviewPlaying = true);
-      }
-      return;
-    }
-
-    if (_isPreviewInitializing) return;
-
-    setState(() {
-      _isPreviewInitializing = true;
-      _isPreviewUnavailable = false;
-    });
-
-    try {
-      final urlStr = _previewStream!['url'] as String;
-      final headersRaw = _previewStream!['headers'];
-      final headers = <String, String>{};
-      if (headersRaw is Map) {
-        for (final entry in headersRaw.entries) {
-          if (entry.key != null && entry.value != null) {
-            headers[entry.key.toString()] = entry.value.toString();
-          }
-        }
-      }
-
-      final controller = VideoPlayerController.networkUrl(
-        Uri.parse(urlStr),
-        httpHeaders: headers,
-      );
-
-      await controller.initialize();
-      if (!mounted) {
-        controller.dispose();
-        return;
-      }
-
-      controller.addListener(() {
-        if (!mounted) return;
-        if (controller.value.hasError) {
-          setState(() {
-            _isPreviewUnavailable = true;
-            _isPreviewPlaying = false;
-          });
-          return;
-        }
-        final isPlaying = controller.value.isPlaying;
-        if (_isPreviewPlaying != isPlaying) {
-          setState(() => _isPreviewPlaying = isPlaying);
-        }
-      });
-
-      await controller.play();
-      if (mounted) {
-        setState(() {
-          _previewController = controller;
-          _isPreviewInitializing = false;
-          _isPreviewPlaying = true;
-        });
-      } else {
-        controller.dispose();
-      }
-    } catch (_) {
-      // 403 / SABR / unsupported format: silent fallback, never blocks the picker
-      if (mounted) {
-        setState(() {
-          _isPreviewInitializing = false;
-          _isPreviewUnavailable = true;
-        });
-      }
-    }
-  }
-
-  void _closePreview() {
-    _previewController?.pause();
-    _previewController?.dispose();
-    _previewController = null;
-    if (mounted) {
-      setState(() {
-        _isPreviewPlaying = false;
-      });
-    }
-  }
-
   /// True when [fmt] matches every whitespace-separated token of the
   /// search query against height/format id/codec/container (e.g. "1080p",
   /// "vp9 1080", "251"). Empty query matches everything.
@@ -651,32 +549,53 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
     return indexed.map((e) => e.value).toList();
   }
 
-  /// The single loud terracotta value for the header: current selection
-  /// summarized in one line (quality + container). Null when nothing is
-  /// selected yet — the header then stays quiet instead of guessing.
-  String? _selectionValueLabel() {
-    Map<String, dynamic>? byId(List<Map<String, dynamic>> list, String? id) {
-      if (id == null) return null;
-      for (final fmt in list) {
-        if (fmt['format_id'] == id) return fmt;
-      }
-      return null;
+  /// Human-readable output summary for the persistent download action.
+  Map<String, dynamic>? _formatById(
+    List<Map<String, dynamic>> formats,
+    String? id,
+  ) {
+    if (id == null) return null;
+    for (final format in formats) {
+      if (format['format_id'] == id) return format;
     }
+    return null;
+  }
 
+  String _selectedSizeLabel() {
+    if (_clipEnabled || _isAudioOnlyMode) return 'Unknown size';
+    final muxed = _formatById(_muxedFormats, _selectedMuxedFormat);
+    final selected = muxed != null
+        ? [muxed]
+        : [
+            _formatById(_videoFormats, _selectedVideoFormat),
+            _formatById(_audioFormats, _selectedAudioFormat),
+          ];
+    var total = 0;
+    for (final format in selected) {
+      final size = format?['filesize'] ?? format?['filesize_approx'];
+      if (size is! num || size <= 0) return 'Unknown size';
+      total += size.toInt();
+    }
+    return '≈ ${_formatSize(total)}';
+  }
+
+  String? _selectionValueLabel() {
     final container = _selectedContainer.toUpperCase();
-    final muxed = byId(_muxedFormats, _selectedMuxedFormat);
+    final muxed = _formatById(_muxedFormats, _selectedMuxedFormat);
     if (muxed != null) {
       final height = muxed['height'];
       return height != null
           ? '$height\u2009p · $container'
           : 'Combined · $container';
     }
-    final video = byId(_videoFormats, _selectedVideoFormat);
+    final video = _formatById(_videoFormats, _selectedVideoFormat);
     if (video != null) {
       final height = video['height'];
-      return height != null ? '$height\u2009p · $container' : 'Video · $container';
+      return height != null
+          ? '$height\u2009p · $container'
+          : 'Video · $container';
     }
-    final audio = byId(_audioFormats, _selectedAudioFormat);
+    final audio = _formatById(_audioFormats, _selectedAudioFormat);
     if (audio != null) {
       final abr = audio['abr'];
       if (abr is num) return '${abr.toInt()}\u2009kbps audio · $container';
@@ -694,7 +613,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
   }
 
   String _formatSize(int? bytes) {
-    if (bytes == null) return 'Unknown size';
+    if (bytes == null || bytes <= 0) return 'Unknown size';
     final double mb = bytes / (1024 * 1024);
     if (mb > 1024) {
       return '${(mb / 1024).toStringAsFixed(1)} GB';
@@ -845,7 +764,9 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
       // Forward user settings under exact engine contract keys
       // (config.py DEFAULT_CFG). Nulls dropped so defaults survive the
       // {**DEFAULT_CFG, **config} merge in build_ydl_opts().
-      ...(await secureSettingsDownloadConfig(ref.read(settingsProvider.notifier))),
+      ...(await secureSettingsDownloadConfig(
+        ref.read(settingsProvider.notifier),
+      )),
       'quality_ceiling': _qualityCeiling,
       // Picker overrides for description/thumbnail per Phase 1.
       'write_description': _saveDescription,
@@ -912,7 +833,9 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           styledSnackBar(
             context,
-            wasQueued ? 'Queued — starts when a slot frees up' : 'Download started',
+            wasQueued
+                ? 'Queued — starts when a slot frees up'
+                : 'Download started',
           ),
         );
       }
@@ -939,7 +862,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Format Picker'),
+        title: Text('Format picker', style: textTheme.sectionHeading),
         backgroundColor: colorScheme.surface,
         foregroundColor: colorScheme.primary,
         elevation: 0,
@@ -948,10 +871,60 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
             IconButton(
               icon: const Icon(Icons.preview_outlined),
               tooltip: 'Preview selection',
-              onPressed: () => _showPreview(colorScheme, textTheme),
+              onPressed: _showPreview,
             ),
         ],
       ),
+      bottomNavigationBar: _isLoading || _error != null
+          ? null
+          : SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: GrablyticSpacing.pageInset(context),
+                  vertical: GrablyticSpacing.md,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _selectionValueLabel() ?? 'Select streams',
+                            style: textTheme.componentTitle,
+                          ),
+                          Text(_selectedSizeLabel(), style: textTheme.mono),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: GrablyticSpacing.sm),
+                    ElevatedButton(
+                      onPressed:
+                          !_isStarting &&
+                              _selectionValueLabel() != null &&
+                              (!_clipEnabled || _clipValidationError == null) &&
+                              _fileNameError == null
+                          ? _startDownload
+                          : null,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: colorScheme.primary,
+                        foregroundColor: colorScheme.onPrimary,
+                        elevation: 0,
+                        minimumSize: const Size(48, 48),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            GrablyticRadii.md,
+                          ),
+                        ),
+                      ),
+                      child: Text(_isStarting ? 'Starting…' : 'Download Now'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
       body: SafeArea(
         child: _error != null
             ? Center(
@@ -1008,9 +981,9 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
               )
             : _isLoading
             ? SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 16,
+                padding: EdgeInsets.symmetric(
+                  horizontal: GrablyticSpacing.pageInset(context),
+                  vertical: GrablyticSpacing.lg,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1046,8 +1019,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                             ),
                             const SizedBox(height: 8),
                             TextButton(
-                              onPressed: () =>
-                                  Navigator.of(context).maybePop(),
+                              onPressed: () => Navigator.of(context).maybePop(),
                               child: const Text('Cancel'),
                             ),
                             const SizedBox(height: 8),
@@ -1086,23 +1058,29 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                             ),
                           ],
                           selected: {_isAudioOnlyMode},
-                          onSelectionChanged: (v) =>
-                              _setAudioOnly(v.first),
+                          onSelectionChanged: (v) => _setAudioOnly(v.first),
                           showSelectedIcon: false,
                         ),
                       ),
                       const SizedBox(height: 16),
                     ],
+                    _buildOutputCard(colorScheme, textTheme),
+                    const SizedBox(height: GrablyticSpacing.lg),
+                    Text('Streams', style: textTheme.sectionHeading),
+                    const SizedBox(height: GrablyticSpacing.sm),
                     TextField(
+                      controller: _streamFilter,
                       decoration: InputDecoration(
-                        hintText: 'Filter formats (e.g. 1080p, vp9 1080, 251)',
+                        hintText: 'Filter quality, codec or stream ID',
                         prefixIcon: const Icon(Icons.search),
                         suffixIcon: _filterQuery.isEmpty
                             ? null
                             : IconButton(
                                 icon: const Icon(Icons.clear),
-                                onPressed: () =>
-                                    setState(() => _filterQuery = ''),
+                                onPressed: () {
+                                  _streamFilter.clear();
+                                  setState(() => _filterQuery = '');
+                                },
                               ),
                         filled: true,
                         fillColor: colorScheme.surfaceContainerLowest,
@@ -1143,15 +1121,13 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                         count: _videoFormats.length,
                         selectedLabel: _selectedVideoFormat == null
                             ? null
-                            : 'Selected: $_selectedVideoFormat',
+                            : _selectedVideoFormat,
                         initiallyExpanded: true,
                         colorScheme: colorScheme,
                         textTheme: textTheme,
                         children: [
                           for (final fmt in _orderedForDisplay(
-                            _videoFormats.where(
-                              (f) => _matchesFilter(f, true),
-                            ),
+                            _videoFormats.where((f) => _matchesFilter(f, true)),
                             selectedId: _selectedVideoFormat,
                             recommendedId: _recommendedVideoFormatId,
                           ))
@@ -1164,7 +1140,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                         count: _muxedFormats.length,
                         selectedLabel: _selectedMuxedFormat == null
                             ? null
-                            : 'Selected: $_selectedMuxedFormat',
+                            : _selectedMuxedFormat,
                         initiallyExpanded: false,
                         colorScheme: colorScheme,
                         textTheme: textTheme,
@@ -1184,7 +1160,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                         count: _audioFormats.length,
                         selectedLabel: _selectedAudioFormat == null
                             ? null
-                            : 'Selected: $_selectedAudioFormat',
+                            : _selectedAudioFormat,
                         initiallyExpanded: _isAudioOnlyMode,
                         colorScheme: colorScheme,
                         textTheme: textTheme,
@@ -1199,49 +1175,30 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                         ],
                       ),
                     const SizedBox(height: 12),
-                    _buildOutputCard(colorScheme, textTheme),
-                    const SizedBox(height: 12),
-                    _buildMetadataCard(colorScheme, textTheme),
-                    const SizedBox(height: 12),
-                    _buildNamingCard(colorScheme, textTheme),
-                    const SizedBox(height: 12),
-                    _buildPlaylistAndTemplateCard(colorScheme, textTheme),
-                    const SizedBox(height: 12),
-                    _buildClipCard(colorScheme, textTheme),
-                    const SizedBox(height: 16),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed:
-                            (!_isStarting &&
-                                (_selectedVideoFormat != null ||
-                                    _selectedAudioFormat != null ||
-                                    _selectedMuxedFormat != null) &&
-                                (!_clipEnabled ||
-                                    _clipValidationError == null) &&
-                                _fileNameError == null)
-                            ? _startDownload
-                            : null,
-                        icon: const Icon(Icons.download_rounded, size: 20),
-                        label: const Text(
-                          'Download Now',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
-                          ),
+                    ExpansionTile(
+                      key: const PageStorageKey('picker-advanced'),
+                      expansionAnimationStyle: AnimationStyle(
+                        duration: GrablyticMotion.duration(
+                          context,
+                          GrablyticMotion.drawerResize,
                         ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: colorScheme.primary,
-                          foregroundColor: colorScheme.onPrimary,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          elevation: 0,
-                        ),
+                        curve: GrablyticMotion.curve,
                       ),
+                      title: Text(
+                        'Advanced options',
+                        style: textTheme.sectionHeading,
+                      ),
+                      subtitle: const Text(
+                        'Metadata, filename, playlist, trim',
+                      ),
+                      children: [
+                        _buildQualityAndSubtitles(colorScheme, textTheme),
+                        _buildMetadataCard(colorScheme, textTheme),
+                        _buildNamingCard(colorScheme, textTheme),
+                        _buildPlaylistAndTemplateCard(colorScheme, textTheme),
+                        _buildClipCard(colorScheme, textTheme),
+                      ],
                     ),
-                    const SizedBox(height: 24),
                   ],
                 ),
               ),
@@ -1277,8 +1234,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
           fallbackRecommendedId: _recommendedVideoFormatId,
         );
         if (_videoFormats.isEmpty && _muxedFormats.isNotEmpty) {
-          _selectedMuxedFormat =
-              _muxedFormats.first['format_id'] as String?;
+          _selectedMuxedFormat = _muxedFormats.first['format_id'] as String?;
           _selectedVideoFormat = null;
         }
         _selectedAudioFormat ??= selectBestAudioFormat(_audioFormats);
@@ -1289,407 +1245,75 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
     });
   }
 
-  Widget _buildHeaderCard(ColorScheme colorScheme, TextTheme textTheme) {
+  Widget _buildHeaderCard(ColorScheme colors, TextTheme text) {
     final title = _fetchedTitle.isNotEmpty ? _fetchedTitle : widget.title;
-    final dur = _formatDuration(_durationSeconds);
-    final loudValue = _selectionValueLabel();
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.25),
-        ),
-      ),
+    final host = Uri.tryParse(widget.url)?.host ?? '';
+    final duration = _formatDuration(_durationSeconds);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: GrablyticSpacing.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Semantics(
-            label: 'Video preview',
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Semantics(
-                  label: 'Video thumbnail',
-                  child: _buildThumbnailWidget(colorScheme),
+          Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(GrablyticRadii.sm),
+                child: CachedThumb(
+                  width: 88,
+                  url: _thumbnailUrl,
+                  fallback: const Icon(Icons.movie_outlined),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(width: GrablyticSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: text.componentTitle,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      [
+                        if (host.isNotEmpty) host,
+                        if (duration.isNotEmpty) duration,
+                      ].join(' · '),
+                      style: text.metadata,
+                    ),
+                    Text(
+                      '${_videoFormats.length} video · ${_audioFormats.length} audio'
+                      '${_muxedFormats.isEmpty ? '' : ' · ${_muxedFormats.length} combined'}',
+                      style: text.supporting.copyWith(
+                        color: colors.onSurfaceVariant,
                       ),
-                      if (loudValue != null) ...[
-                        const SizedBox(height: 2),
-                        Semantics(
-                          label: 'Selected quality $loudValue',
-                          child: Text(
-                            loudValue,
-                            style: textTheme.titleLarge?.copyWith(
-                              color: colorScheme.primary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.link,
-                            size: 13,
-                            color: colorScheme.outline,
-                          ),
-                          const SizedBox(width: 4),
-                          Expanded(
-                            child: Text(
-                              widget.url,
-                              style: textTheme.mono.copyWith(
-                                color: colorScheme.outline,
-                                fontSize: 11,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          if (dur.isNotEmpty)
-                            Semantics(
-                              label: 'Duration $dur',
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: colorScheme.surfaceContainerHigh,
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  'Duration $dur',
-                                  style: textTheme.labelSmall?.copyWith(
-                                    color: colorScheme.onSurfaceVariant,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colorScheme.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              '${_videoFormats.length} video · ${_audioFormats.length} audio'
-                              '${_muxedFormats.isNotEmpty ? ' · ${_muxedFormats.length} combined' : ''} streams',
-                              style: textTheme.labelSmall?.copyWith(
-                                color: colorScheme.outline,
-                                fontSize: 10,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (_isPreviewUnavailable) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'Preview unavailable',
-                          style: textTheme.labelSmall?.copyWith(
-                            color: colorScheme.outline,
-                            fontStyle: FontStyle.italic,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          if (_previewController != null &&
-              _previewController!.value.isInitialized &&
-              !_isPreviewUnavailable) ...[
-            const SizedBox(height: 12),
-            _buildInlinePreviewPlayer(colorScheme, textTheme),
-          ],
+          TextButton.icon(
+            onPressed: _showPreview,
+            icon: const Icon(Icons.play_circle_outline),
+            label: const Text('Media preview'),
+          ),
         ],
       ),
     );
   }
 
-  // ignore: unused_element
-  Widget _buildOptionsCard(ColorScheme colorScheme, TextTheme textTheme) {
-    return Card(
-      elevation: 0,
-      color: colorScheme.surfaceContainerLowest,
-      margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.25),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-          Text(
-            'Output options',
-            style: textTheme.titleSmall?.copyWith(
-              color: colorScheme.onSurface,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Format:',
-                style: textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              Semantics(
-                label:
-                    'Format, currently $_selectedContainer',
-                child: DropdownButton<String>(
-                  value: _selectedContainer,
-                  dropdownColor: colorScheme.surfaceContainerHigh,
-                  underline: const SizedBox.shrink(),
-                  items: _isAudioOnlyMode
-                      ? const [
-                          DropdownMenuItem(
-                            value: 'm4a',
-                            child: Text('M4A (Recommended)'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'mp3',
-                            child: Text('MP3'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'opus',
-                            child: Text('Opus'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'flac',
-                            child: Text('FLAC (Lossless)'),
-                          ),
-                        ]
-                      : const [
-                          DropdownMenuItem(
-                            value: 'mkv',
-                            child: Text('MKV (Recommended)'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'mp4',
-                            child: Text('MP4'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'webm',
-                            child: Text('WebM'),
-                          ),
-                        ],
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() => _selectedContainer = val);
-                    }
-                  },
-                ),
-              ),
-            ],
-          ),
-          if (!_isAudioOnlyMode) ...[
-            const Divider(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Quality:',
-                  style: textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                Semantics(
-                  label:
-                      'Quality, currently $_qualityCeiling',
-                  child: DropdownButton<String>(
-                    value: _qualityCeiling,
-                    dropdownColor: colorScheme.surfaceContainerHigh,
-                    underline: const SizedBox.shrink(),
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'best',
-                        child: Text('Best Available'),
-                      ),
-                      DropdownMenuItem(
-                        value: '4k',
-                        child: Text('4K (2160p)'),
-                      ),
-                      DropdownMenuItem(
-                        value: '1440p',
-                        child: Text('1440p (2K)'),
-                      ),
-                      DropdownMenuItem(
-                        value: '1080p',
-                        child: Text('1080p (FHD)'),
-                      ),
-                      DropdownMenuItem(
-                        value: '720p',
-                        child: Text('720p (HD)'),
-                      ),
-                      DropdownMenuItem(
-                        value: '480p',
-                        child: Text('480p (SD)'),
-                      ),
-                      DropdownMenuItem(
-                        value: '360p',
-                        child: Text('360p'),
-                      ),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) _onQualityCeilingChanged(val);
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ],
-          const Divider(height: 16),
-          SwitchListTile(
-            key: const Key('embed_subtitles_toggle'),
-            title: const Text('Embed Subtitles'),
-            subtitle: Text(
-              _isAudioOnlyMode
-                  ? 'Requires video stream'
-                  : 'Embed subtitles directly into media file',
-              style: textTheme.bodySmall?.copyWith(
-                color: _isAudioOnlyMode ? colorScheme.outline : null,
-              ),
-            ),
-            value: _isAudioOnlyMode ? false : _embedSubtitles,
-            onChanged: _isAudioOnlyMode ? null : _onEmbedSubtitlesChanged,
-            contentPadding: EdgeInsets.zero,
-            secondary: Icon(
-              Icons.subtitles_outlined,
-              color: _isAudioOnlyMode
-                  ? colorScheme.outline
-                  : colorScheme.primary,
-            ),
-          ),
-          const Divider(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Add to Playlist:', style: textTheme.bodyMedium),
-              Semantics(
-                label:
-                    'Add to Playlist, ${_selectedPlaylist != null ? _selectedPlaylist!.name : "none"} selected',
-                child: DropdownButton<Playlist?>(
-                  value: _selectedPlaylist,
-                  dropdownColor: colorScheme.surfaceContainerHigh,
-                  underline: const SizedBox.shrink(),
-                  hint: const Text('None'),
-                  items: [
-                    const DropdownMenuItem<Playlist?>(
-                      value: null,
-                      child: Text('None'),
-                    ),
-                    ...ref
-                        .watch(playlistProvider)
-                        .map(
-                          (p) => DropdownMenuItem<Playlist?>(
-                            value: p,
-                            child: Text(p.name),
-                          ),
-                        ),
-                  ],
-                  onChanged: (val) {
-                    setState(() => _selectedPlaylist = val);
-                  },
-                ),
-              ),
-            ],
-          ),
-          const Divider(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Command Template:', style: textTheme.bodyMedium),
-              Semantics(
-                label:
-                    'Command Template, ${_selectedTemplate ?? "none"} selected',
-                child: DropdownButton<String?>(
-                  value: _selectedTemplate,
-                  dropdownColor: colorScheme.surfaceContainerHigh,
-                  underline: const SizedBox.shrink(),
-                  hint: const Text('None'),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('None'),
-                    ),
-                    ...ref
-                        .watch(settingsProvider)
-                        .customTemplates
-                        .map(
-                          (t) => DropdownMenuItem<String?>(
-                            value: t,
-                            child: Text(
-                              t.length > 24
-                                  ? '${t.substring(0, 24)}…'
-                                  : t,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ),
-                  ],
-                  onChanged: (val) {
-                    setState(() => _selectedTemplate = val);
-                  },
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    ),
-  );
-}
+  void _showPreview() {
+    showGrablyticInsetSheet<void>(
+      context,
+      title: 'Media preview',
+      subtitle: _fetchedTitle.isNotEmpty ? _fetchedTitle : widget.title,
+      builder: (context) =>
+          _MediaPreview(stream: _previewStream, thumbnail: _thumbnailUrl),
+    );
+  }
 
-  /// Builds container, quality, and subtitle controls, hiding quality and
-  /// disabling subtitles in audio-only mode.
   Widget _buildOutputCard(ColorScheme colorScheme, TextTheme textTheme) {
     return Card(
       elevation: 0,
@@ -1707,19 +1331,28 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
           children: [
             Row(
               children: [
-                Icon(Icons.video_settings_outlined,
-                    size: 20, color: colorScheme.primary),
+                Icon(
+                  Icons.video_settings_outlined,
+                  size: 20,
+                  color: colorScheme.primary,
+                ),
                 const SizedBox(width: 8),
-                Text('Output',
-                    style: textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600, color: colorScheme.onSurface)),
+                Text(
+                  'Output',
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 12),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Format:', style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+                Expanded(
+                  child: Text('Container', style: textTheme.contentBody),
+                ),
                 Semantics(
                   label: 'Format, currently $_selectedContainer',
                   child: DropdownButton<String>(
@@ -1728,15 +1361,24 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                     underline: const SizedBox.shrink(),
                     items: _isAudioOnlyMode
                         ? const [
-                            DropdownMenuItem(value: 'm4a', child: Text('M4A (Recommended)')),
+                            DropdownMenuItem(value: 'm4a', child: Text('M4A')),
                             DropdownMenuItem(value: 'mp3', child: Text('MP3')),
-                            DropdownMenuItem(value: 'opus', child: Text('Opus')),
-                            DropdownMenuItem(value: 'flac', child: Text('FLAC (Lossless)')),
+                            DropdownMenuItem(
+                              value: 'opus',
+                              child: Text('Opus'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'flac',
+                              child: Text('FLAC'),
+                            ),
                           ]
                         : const [
-                            DropdownMenuItem(value: 'mkv', child: Text('MKV (Recommended)')),
+                            DropdownMenuItem(value: 'mkv', child: Text('MKV')),
                             DropdownMenuItem(value: 'mp4', child: Text('MP4')),
-                            DropdownMenuItem(value: 'webm', child: Text('WebM')),
+                            DropdownMenuItem(
+                              value: 'webm',
+                              child: Text('WebM'),
+                            ),
                           ],
                     onChanged: (val) {
                       if (val != null) setState(() => _selectedContainer = val);
@@ -1745,52 +1387,79 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                 ),
               ],
             ),
-            if (!_isAudioOnlyMode) ...[
-              const Divider(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Quality:', style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
-                  Semantics(
-                    label: 'Quality, currently $_qualityCeiling',
-                    child: DropdownButton<String>(
-                      value: _qualityCeiling,
-                      dropdownColor: colorScheme.surfaceContainerHigh,
-                      underline: const SizedBox.shrink(),
-                      items: const [
-                        DropdownMenuItem(value: 'best', child: Text('Best Available')),
-                        DropdownMenuItem(value: '4k', child: Text('4K (2160p)')),
-                        DropdownMenuItem(value: '1440p', child: Text('1440p (2K)')),
-                        DropdownMenuItem(value: '1080p', child: Text('1080p (FHD)')),
-                        DropdownMenuItem(value: '720p', child: Text('720p (HD)')),
-                        DropdownMenuItem(value: '480p', child: Text('480p (SD)')),
-                        DropdownMenuItem(value: '360p', child: Text('360p')),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) _onQualityCeilingChanged(val);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ],
-            const Divider(height: 16),
-            SwitchListTile(
-              key: const Key('embed_subtitles_toggle'),
-              title: const Text('Embed Subtitles'),
-              subtitle: Text(
-                _isAudioOnlyMode ? 'Requires video stream' : 'Embed subtitles directly into media file',
-                style: textTheme.bodySmall?.copyWith(color: _isAudioOnlyMode ? colorScheme.outline : null),
-              ),
-              value: _isAudioOnlyMode ? false : _embedSubtitles,
-              onChanged: _isAudioOnlyMode ? null : _onEmbedSubtitlesChanged,
-              contentPadding: EdgeInsets.zero,
-              secondary: Icon(Icons.subtitles_outlined,
-                  color: _isAudioOnlyMode ? colorScheme.outline : colorScheme.primary),
-            ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildQualityAndSubtitles(
+    ColorScheme colorScheme,
+    TextTheme textTheme,
+  ) {
+    return Column(
+      children: [
+        if (!_isAudioOnlyMode) ...[
+          const Divider(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Quality:',
+                style: textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              Semantics(
+                label: 'Quality, currently $_qualityCeiling',
+                child: DropdownButton<String>(
+                  value: _qualityCeiling,
+                  dropdownColor: colorScheme.surfaceContainerHigh,
+                  underline: const SizedBox.shrink(),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'best',
+                      child: Text('Best Available'),
+                    ),
+                    DropdownMenuItem(value: '4k', child: Text('4K (2160p)')),
+                    DropdownMenuItem(value: '1440p', child: Text('1440p (2K)')),
+                    DropdownMenuItem(
+                      value: '1080p',
+                      child: Text('1080p (FHD)'),
+                    ),
+                    DropdownMenuItem(value: '720p', child: Text('720p (HD)')),
+                    DropdownMenuItem(value: '480p', child: Text('480p (SD)')),
+                    DropdownMenuItem(value: '360p', child: Text('360p')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) _onQualityCeilingChanged(val);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+        const Divider(height: 16),
+        SwitchListTile(
+          key: const Key('embed_subtitles_toggle'),
+          title: const Text('Embed Subtitles'),
+          subtitle: Text(
+            _isAudioOnlyMode
+                ? 'Requires video stream'
+                : 'Embed subtitles directly into media file',
+            style: textTheme.bodySmall?.copyWith(
+              color: _isAudioOnlyMode ? colorScheme.outline : null,
+            ),
+          ),
+          value: _isAudioOnlyMode ? false : _embedSubtitles,
+          onChanged: _isAudioOnlyMode ? null : _onEmbedSubtitlesChanged,
+          contentPadding: EdgeInsets.zero,
+          secondary: Icon(
+            Icons.subtitles_outlined,
+            color: _isAudioOnlyMode ? colorScheme.outline : colorScheme.primary,
+          ),
+        ),
+      ],
     );
   }
 
@@ -1801,7 +1470,9 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
       color: colorScheme.surfaceContainerLowest,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.25)),
+        side: BorderSide(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.25),
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1810,35 +1481,58 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
           children: [
             Row(
               children: [
-                Icon(Icons.perm_media_outlined, size: 20, color: colorScheme.primary),
+                Icon(
+                  Icons.perm_media_outlined,
+                  size: 20,
+                  color: colorScheme.primary,
+                ),
                 const SizedBox(width: 8),
-                Text('Metadata',
-                    style:
-                        textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600, color: colorScheme.onSurface)),
+                Text(
+                  'Metadata',
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 8),
             SwitchListTile(
               key: const Key('save_description_toggle'),
               title: const Text('Save Description'),
-              subtitle: Text('Save video description as .txt',
-                  style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+              subtitle: Text(
+                'Save video description as .txt',
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
               value: _saveDescription,
               onChanged: _onSaveDescriptionChanged,
               contentPadding: EdgeInsets.zero,
-              secondary:
-                  Icon(Icons.description_outlined, color: colorScheme.primary, size: 20),
+              secondary: Icon(
+                Icons.description_outlined,
+                color: colorScheme.primary,
+                size: 20,
+              ),
             ),
             const Divider(height: 8),
             SwitchListTile(
               key: const Key('save_thumbnail_toggle'),
               title: const Text('Save Thumbnail'),
-              subtitle: Text('Embed or keep thumbnail next to file',
-                  style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+              subtitle: Text(
+                'Embed or keep thumbnail next to file',
+                style: textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
               value: _saveThumbnails,
               onChanged: _onSaveThumbnailsChanged,
               contentPadding: EdgeInsets.zero,
-              secondary: Icon(Icons.image_outlined, color: colorScheme.primary, size: 20),
+              secondary: Icon(
+                Icons.image_outlined,
+                color: colorScheme.primary,
+                size: 20,
+              ),
             ),
           ],
         ),
@@ -1854,7 +1548,9 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
       color: colorScheme.surfaceContainerLowest,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.25)),
+        side: BorderSide(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.25),
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1863,11 +1559,19 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
           children: [
             Row(
               children: [
-                Icon(Icons.drive_file_rename_outline, size: 20, color: colorScheme.primary),
+                Icon(
+                  Icons.drive_file_rename_outline,
+                  size: 20,
+                  color: colorScheme.primary,
+                ),
                 const SizedBox(width: 8),
-                Text('File name',
-                    style:
-                        textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600, color: colorScheme.onSurface)),
+                Text(
+                  'File name',
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -1879,16 +1583,29 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                 labelText: 'Template',
                 isDense: true,
                 filled: true,
-                fillColor: colorScheme.surfaceContainerHigh.withValues(alpha: 0.3),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                fillColor: colorScheme.surfaceContainerHigh.withValues(
+                  alpha: 0.3,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
               hint: const Text('Default'),
               items: [
-                const DropdownMenuItem<String?>(value: null, child: Text('Default — %(uploader)s - %(title)s')),
-                ..._predefinedFileNames.map((t) => DropdownMenuItem<String?>(
-                      value: t,
-                      child: Text(t, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-                    )),
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('Default — %(uploader)s - %(title)s'),
+                ),
+                ..._predefinedFileNames.map(
+                  (t) => DropdownMenuItem<String?>(
+                    value: t,
+                    child: Text(
+                      t,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ),
               ],
               onChanged: _onFileNameTemplateChanged,
             ),
@@ -1901,12 +1618,18 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                 hintText: 'e.g. %(title)s.%(ext)s',
                 isDense: true,
                 filled: true,
-                fillColor: colorScheme.surfaceContainerHigh.withValues(alpha: 0.3),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                fillColor: colorScheme.surfaceContainerHigh.withValues(
+                  alpha: 0.3,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
                 prefixIcon: const Icon(Icons.edit_outlined, size: 18),
                 errorText: _fileNameError,
               ),
-              style: textTheme.bodyMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+              style: textTheme.bodyMedium?.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
               onChanged: (_) => _onCustomFileNameChanged(),
             ),
             const SizedBox(height: 6),
@@ -1922,13 +1645,17 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
 
   /// Builds optional playlist and command-template selectors for this download.
   Widget _buildPlaylistAndTemplateCard(
-      ColorScheme colorScheme, TextTheme textTheme) {
+    ColorScheme colorScheme,
+    TextTheme textTheme,
+  ) {
     return Card(
       elevation: 0,
       color: colorScheme.surfaceContainerLowest,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.25)),
+        side: BorderSide(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.25),
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1937,11 +1664,19 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
           children: [
             Row(
               children: [
-                Icon(Icons.playlist_add_outlined, size: 20, color: colorScheme.primary),
+                Icon(
+                  Icons.playlist_add_outlined,
+                  size: 20,
+                  color: colorScheme.primary,
+                ),
                 const SizedBox(width: 8),
-                Text('Playlist & Advanced',
-                    style:
-                        textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600, color: colorScheme.onSurface)),
+                Text(
+                  'Playlist & Advanced',
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: colorScheme.onSurface,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -1950,18 +1685,26 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
               children: [
                 Text('Add to Playlist:', style: textTheme.bodyMedium),
                 Semantics(
-                  label: 'Add to Playlist, ${_selectedPlaylist != null ? _selectedPlaylist!.name : "none"} selected',
+                  label:
+                      'Add to Playlist, ${_selectedPlaylist != null ? _selectedPlaylist!.name : "none"} selected',
                   child: DropdownButton<Playlist?>(
                     value: _selectedPlaylist,
                     dropdownColor: colorScheme.surfaceContainerHigh,
                     underline: const SizedBox.shrink(),
                     hint: const Text('None'),
                     items: [
-                      const DropdownMenuItem<Playlist?>(value: null, child: Text('None')),
-                      ...ref.watch(playlistProvider).map((p) => DropdownMenuItem<Playlist?>(
-                            value: p,
-                            child: Text(p.name),
-                          )),
+                      const DropdownMenuItem<Playlist?>(
+                        value: null,
+                        child: Text('None'),
+                      ),
+                      ...ref
+                          .watch(playlistProvider)
+                          .map(
+                            (p) => DropdownMenuItem<Playlist?>(
+                              value: p,
+                              child: Text(p.name),
+                            ),
+                          ),
                     ],
                     onChanged: (val) => setState(() => _selectedPlaylist = val),
                   ),
@@ -1974,18 +1717,30 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
               children: [
                 Text('Command Template:', style: textTheme.bodyMedium),
                 Semantics(
-                  label: 'Command Template, ${_selectedTemplate ?? "none"} selected',
+                  label:
+                      'Command Template, ${_selectedTemplate ?? "none"} selected',
                   child: DropdownButton<String?>(
                     value: _selectedTemplate,
                     dropdownColor: colorScheme.surfaceContainerHigh,
                     underline: const SizedBox.shrink(),
                     hint: const Text('None'),
                     items: [
-                      const DropdownMenuItem<String?>(value: null, child: Text('None')),
-                      ...ref.watch(settingsProvider).customTemplates.map((t) => DropdownMenuItem<String?>(
-                            value: t,
-                            child: Text(t.length > 24 ? '${t.substring(0, 24)}…' : t, overflow: TextOverflow.ellipsis),
-                          )),
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('None'),
+                      ),
+                      ...ref
+                          .watch(settingsProvider)
+                          .customTemplates
+                          .map(
+                            (t) => DropdownMenuItem<String?>(
+                              value: t,
+                              child: Text(
+                                t.length > 24 ? '${t.substring(0, 24)}…' : t,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
                     ],
                     onChanged: (val) => setState(() => _selectedTemplate = val),
                   ),
@@ -2014,369 +1769,134 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.content_cut,
-                    size: 20,
-                    color: _clipEnabled
-                        ? colorScheme.primary
-                        : colorScheme.outline,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Clip / Trim Range',
-                    style: textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              Switch(
-                key: const Key('clip_range_switch'),
-                value: _clipEnabled,
-                onChanged: (val) {
-                  setState(() {
-                    _clipEnabled = val;
-                    _onClipChanged();
-                  });
-                },
-              ),
-            ],
-          ),
-          if (_clipEnabled) ...[
-            const SizedBox(height: 12),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('clip_start_field'),
-                    controller: _clipStartController,
-                    style: textTheme.bodyMedium?.copyWith(
-                      fontFeatures: const [
-                        FontFeature.tabularFigures(),
-                      ],
+                Row(
+                  children: [
+                    Icon(
+                      Icons.content_cut,
+                      size: 20,
+                      color: _clipEnabled
+                          ? colorScheme.primary
+                          : colorScheme.outline,
                     ),
-                    decoration: InputDecoration(
-                      labelText: 'Start Time',
-                      hintText: '00:00',
-                      isDense: true,
-                      filled: true,
-                      fillColor: colorScheme.surfaceContainerHigh.withValues(
-                        alpha: 0.3,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      prefixIcon: const Icon(
-                        Icons.timer_outlined,
-                        size: 18,
+                    const SizedBox(width: 8),
+                    Text(
+                      'Clip / Trim Range',
+                      style: textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                    keyboardType: TextInputType.text,
-                    onChanged: (_) => _onClipChanged(),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    key: const Key('clip_end_field'),
-                    controller: _clipEndController,
-                    style: textTheme.bodyMedium?.copyWith(
-                      fontFeatures: const [
-                        FontFeature.tabularFigures(),
-                      ],
-                    ),
-                    decoration: InputDecoration(
-                      labelText: 'End Time',
-                      hintText: '01:30',
-                      isDense: true,
-                      filled: true,
-                      fillColor: colorScheme.surfaceContainerHigh.withValues(
-                        alpha: 0.3,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      prefixIcon: const Icon(
-                        Icons.timer_off_outlined,
-                        size: 18,
-                      ),
-                    ),
-                    keyboardType: TextInputType.text,
-                    onChanged: (_) => _onClipChanged(),
-                  ),
-                ),
-              ],
-            ),
-            if (_durationSeconds != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                'Total duration: ${_formatDuration(_durationSeconds)}',
-                style: textTheme.bodySmall?.copyWith(
-                  color: colorScheme.outline,
-                  fontFeatures: const [
-                    FontFeature.tabularFigures(),
                   ],
                 ),
-              ),
-            ],
-            if (_clipValidationError != null) ...[
-              const SizedBox(height: 8),
+                Switch(
+                  key: const Key('clip_range_switch'),
+                  value: _clipEnabled,
+                  onChanged: (val) {
+                    setState(() {
+                      _clipEnabled = val;
+                      _onClipChanged();
+                    });
+                  },
+                ),
+              ],
+            ),
+            if (_clipEnabled) ...[
+              const SizedBox(height: 12),
               Row(
                 children: [
-                  Icon(
-                    Icons.error_outline,
-                    size: 16,
-                    color: colorScheme.error,
-                  ),
-                  const SizedBox(width: 6),
                   Expanded(
-                    child: Text(
-                      _clipValidationError!,
-                      style: textTheme.bodySmall?.copyWith(
-                        color: colorScheme.error,
-                        fontWeight: FontWeight.w500,
+                    child: TextField(
+                      key: const Key('clip_start_field'),
+                      controller: _clipStartController,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
+                      decoration: InputDecoration(
+                        labelText: 'Start Time',
+                        hintText: '00:00',
+                        isDense: true,
+                        filled: true,
+                        fillColor: colorScheme.surfaceContainerHigh.withValues(
+                          alpha: 0.3,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        prefixIcon: const Icon(Icons.timer_outlined, size: 18),
+                      ),
+                      keyboardType: TextInputType.text,
+                      onChanged: (_) => _onClipChanged(),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      key: const Key('clip_end_field'),
+                      controller: _clipEndController,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                      decoration: InputDecoration(
+                        labelText: 'End Time',
+                        hintText: '01:30',
+                        isDense: true,
+                        filled: true,
+                        fillColor: colorScheme.surfaceContainerHigh.withValues(
+                          alpha: 0.3,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        prefixIcon: const Icon(
+                          Icons.timer_off_outlined,
+                          size: 18,
+                        ),
+                      ),
+                      keyboardType: TextInputType.text,
+                      onChanged: (_) => _onClipChanged(),
                     ),
                   ),
                 ],
               ),
+              if (_durationSeconds != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Total duration: ${_formatDuration(_durationSeconds)}',
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.outline,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+              if (_clipValidationError != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.error_outline,
+                      size: 16,
+                      color: colorScheme.error,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _clipValidationError!,
+                        style: textTheme.bodySmall?.copyWith(
+                          color: colorScheme.error,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ],
-        ],
-      ),
-    ),
-  );
-}
-
-  Widget _thumbFallback(ColorScheme colorScheme) {
-    return Container(
-      width: 112,
-      height: 64,
-      color: colorScheme.surfaceContainerHigh,
-      child: Icon(
-        Icons.movie_outlined,
-        size: 28,
-        color: colorScheme.outline.withValues(alpha: 0.5),
-      ),
-    );
-  }
-
-  Widget _buildThumbnailWidget(ColorScheme colorScheme) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: _isPreviewUnavailable ? null : _togglePreviewPlay,
-          borderRadius: BorderRadius.circular(12),
-          child: SizedBox(
-            width: 112,
-            height: 64,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                _thumbnailUrl.isNotEmpty
-                    ? Image.network(
-                        _thumbnailUrl,
-                        fit: BoxFit.cover,
-                        // Decoded at the tile's real size (112 logical px),
-                        // not the source resolution: 3.52 MiB -> 27.6 KiB.
-                        cacheWidth: thumbCacheWidthFor(112),
-                        errorBuilder: (_, _, _) => _thumbFallback(colorScheme),
-                      )
-                    : _thumbFallback(colorScheme),
-                if (_isPreviewInitializing)
-                  Container(
-                    color: Colors.black45,
-                    child: const Center(
-                      child: SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  )
-                else if (!_isPreviewUnavailable && _previewStream != null)
-                  Container(
-                    color: Colors.black26,
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: const BoxDecoration(
-                          color: Colors.black54,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          _isPreviewPlaying ? Icons.pause : Icons.play_arrow,
-                          color: Colors.white,
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildInlinePreviewPlayer(
-    ColorScheme colorScheme,
-    TextTheme textTheme,
-  ) {
-    final controller = _previewController;
-    if (controller == null || !controller.value.isInitialized) {
-      return const SizedBox.shrink();
-    }
-    final ar = controller.value.aspectRatio;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        color: Colors.black,
-        child: AspectRatio(
-          aspectRatio: (ar > 0) ? ar : (16 / 9),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              VideoPlayer(controller),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _togglePreviewPlay,
-                child: Center(
-                  child: AnimatedOpacity(
-                    opacity: _isPreviewPlaying ? 0.0 : 1.0,
-                    duration: const Duration(milliseconds: 200),
-                    child: Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: const BoxDecoration(
-                        color: Colors.black54,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.play_arrow,
-                        color: Colors.white,
-                        size: 36,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: 8,
-                right: 8,
-                child: IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white70),
-                  tooltip: 'Close preview',
-                  onPressed: _closePreview,
-                ),
-              ),
-              Positioned(
-                bottom: 8,
-                left: 8,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    'Preview · ${_previewStream?['height'] != null ? '${_previewStream!['height']}p' : '≤480p'}',
-                    style: const TextStyle(color: Colors.white, fontSize: 11),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// Preview dialog: thumbnail + title + current selection summary with
-  /// a Download CTA. Tap Preview Stream to toggle in-app preview.
-  void _showPreview(ColorScheme colorScheme, TextTheme textTheme) {
-    final dur = _formatDuration(_durationSeconds);
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: colorScheme.surfaceContainerLowest,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (_thumbnailUrl.isNotEmpty)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: Image.network(
-                    _thumbnailUrl,
-                    fit: BoxFit.cover,
-                    cacheWidth: thumbCacheWidthFor(360),
-                    errorBuilder: (_, _, _) =>
-                        const Icon(Icons.broken_image_outlined, size: 48),
-                  ),
-                ),
-              const SizedBox(height: 12),
-              Text(
-                _fetchedTitle.isNotEmpty ? _fetchedTitle : widget.title,
-                style: textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              if (dur.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text('Duration: $dur', style: textTheme.labelSmall),
-              ],
-              const SizedBox(height: 8),
-              Text(
-                'Video: ${_selectedMuxedFormat ?? _selectedVideoFormat ?? '—'}\n'
-                'Audio: ${_selectedMuxedFormat != null ? '(in combined)' : (_selectedAudioFormat ?? '—')}\n'
-                'Container: $_selectedContainer',
-                style: textTheme.mono,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-          if (!_isPreviewUnavailable && _previewStream != null)
-            TextButton.icon(
-              onPressed: () {
-                Navigator.pop(ctx);
-                _togglePreviewPlay();
-              },
-              icon: Icon(_isPreviewPlaying ? Icons.pause : Icons.play_arrow),
-              label: Text(
-                _isPreviewPlaying ? 'Pause Stream' : 'Preview Stream',
-              ),
-            ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _startDownload();
-            },
-            child: const Text('Download'),
-          ),
-        ],
       ),
     );
   }
@@ -2393,18 +1913,16 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: ExpansionTile(
+        key: PageStorageKey(title),
         initiallyExpanded: initiallyExpanded,
-        collapsedShape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.25),
+        collapsedShape: const Border(),
+        shape: const Border(),
+        expansionAnimationStyle: AnimationStyle(
+          duration: GrablyticMotion.duration(
+            context,
+            GrablyticMotion.drawerResize,
           ),
-        ),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: BorderSide(
-            color: colorScheme.outlineVariant.withValues(alpha: 0.25),
-          ),
+          curve: GrablyticMotion.curve,
         ),
         title: Text(
           '$title ($count)',
@@ -2414,33 +1932,31 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
             letterSpacing: 0,
           ),
         ),
-        subtitle: selectedLabel == null
-            ? null
-            : Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(
-                  selectedLabel,
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w500,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+        children: [
+          if (children.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(
+                'No formats match the filter.',
+                style: textTheme.labelSmall?.copyWith(
+                  color: colorScheme.outline,
                 ),
               ),
-        childrenPadding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-        children: children.isEmpty
-            ? [
+            )
+          else
+            ...children,
+          if (selectedLabel != null)
+            ExpansionTile(
+              title: const Text('Selected stream ID'),
+              children: [
                 Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(
-                    'No formats match the filter.',
-                    style: textTheme.labelSmall?.copyWith(
-                      color: colorScheme.outline,
-                    ),
-                  ),
+                  padding: const EdgeInsets.all(GrablyticSpacing.md),
+                  child: SelectableText(selectedLabel, style: textTheme.mono),
                 ),
-              ]
-            : children,
+              ],
+            ),
+        ],
       ),
     );
   }
@@ -2448,255 +1964,91 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
   Widget _buildFormatRow(
     Map<String, dynamic> fmt,
     bool isVideo,
-    ColorScheme colorScheme,
-    TextTheme textTheme,
+    ColorScheme colors,
+    TextTheme text,
   ) {
-    final formatId = fmt['format_id'] as String;
-    final isSelected = isVideo
-        ? _selectedVideoFormat == formatId
-        : _selectedAudioFormat == formatId;
-    final isHdr =
-        isVideo &&
-        fmt['dynamic_range'] != null &&
-        fmt['dynamic_range'] != 'SDR' &&
-        fmt['dynamic_range'].toString().isNotEmpty;
-    final isRecommended =
-        isVideo && _recommendedVideoFormatId == formatId && !isSelected;
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: isSelected
-            ? colorScheme.primaryContainer.withValues(alpha: 0.12)
-            : colorScheme.surfaceContainerHigh.withValues(alpha: 0.35),
-        border: Border.all(
-          color: isSelected
-              ? colorScheme.primary
-              : colorScheme.outlineVariant.withValues(alpha: 0.25),
-          width: isSelected ? 1.5 : 1.0,
-        ),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Semantics(
-        button: true,
-        label:
-            '${isVideo ? "Video" : "Audio"} format $formatId${isSelected ? ", selected" : ""}',
-        child: InkWell(
-          onTap: () => setState(() {
-            if (isVideo) {
-              if (_selectedVideoFormat == formatId) {
-                _selectedVideoFormat = null;
-              } else {
-                _selectedVideoFormat = formatId;
-              }
-            } else {
-              if (_selectedAudioFormat == formatId &&
-                  _selectedVideoFormat != null) {
-                _selectedAudioFormat = null;
-              } else {
-                _selectedAudioFormat = formatId;
-              }
-            }
-          }),
-          borderRadius: BorderRadius.circular(14),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: [
-                _buildRadio(isSelected, formatId, colorScheme),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              isVideo
-                                  ? '$formatId · ${fmt['height'] != null ? '${fmt['height']}p' : ''}${fmt['fps'] != null ? '${fmt['fps']}' : ''}'
-                                  : '$formatId · ${fmt['acodec'] ?? 'Audio'} · ${fmt['abr'] != null ? '${(fmt['abr'] as num).toInt()} kbps' : (fmt['tbr'] != null ? '${(fmt['tbr'] as num).toInt()} kbps' : 'unknown')}',
-                              style: textTheme.mono.copyWith(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                                fontFeatures: const [FontFeature.tabularFigures()],
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          if (isRecommended) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colorScheme.surfaceContainerHigh,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                'Recommended',
-                                style: textTheme.mono.copyWith(
-                                  color: colorScheme.primary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                          if (isHdr) ...[
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colorScheme.tertiaryContainer,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                fmt['dynamic_range']?.toString() ?? '',
-                                style: textTheme.labelSmall?.copyWith(
-                                  color: colorScheme.onTertiaryContainer,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        isVideo
-                            ? '${fmt['vcodec']} · ${fmt['ext']} · ${_formatSize(fmt['filesize'])}'
-                            : '${fmt['ext']} · ${_formatSize(fmt['filesize'])}',
-                        style: textTheme.labelSmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                          fontSize: 12,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+    final id = fmt['format_id'] as String;
+    final selected = isVideo
+        ? _selectedVideoFormat == id
+        : _selectedAudioFormat == id;
+    return _streamRow(fmt, isVideo, selected, colors, text, () {
+      setState(() {
+        _selectedMuxedFormat = null;
+        if (isVideo) {
+          _selectedVideoFormat = selected ? null : id;
+        } else {
+          _selectedAudioFormat = selected && _selectedVideoFormat != null
+              ? null
+              : id;
+        }
+      });
+    });
   }
 
   Widget _buildMuxedFormatRow(
     Map<String, dynamic> fmt,
-    ColorScheme colorScheme,
-    TextTheme textTheme,
+    ColorScheme colors,
+    TextTheme text,
   ) {
-    final formatId = fmt['format_id'] as String;
-    final isSelected = _selectedMuxedFormat == formatId;
-    final height = fmt['height'];
-    final note = fmt['format_note'] as String? ?? '';
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: isSelected
-            ? colorScheme.primaryContainer.withValues(alpha: 0.12)
-            : colorScheme.surfaceContainerHigh.withValues(alpha: 0.35),
-        border: Border.all(
-          color: isSelected
-              ? colorScheme.primary
-              : colorScheme.outlineVariant.withValues(alpha: 0.25),
-          width: isSelected ? 1.5 : 1.0,
-        ),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Semantics(
-        button: true,
-        label: 'Combined format $formatId${isSelected ? ", selected" : ""}',
-        child: InkWell(
-          onTap: () => setState(() {
-            _selectedMuxedFormat = formatId;
-            _selectedVideoFormat = null;
-            _selectedAudioFormat = null;
-          }),
-          borderRadius: BorderRadius.circular(14),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: [
-                _buildRadio(isSelected, formatId, colorScheme),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        height != null
-                            ? '$formatId · ${height}p${note.isNotEmpty ? ' · $note' : ''}'
-                            : '$formatId${note.isNotEmpty ? ' · $note' : ''}',
-                        style: textTheme.mono.copyWith(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${fmt['vcodec']} + ${fmt['acodec']} · ${fmt['ext']} · ${_formatSize(fmt['filesize'] as int?)}',
-                        style: textTheme.labelSmall?.copyWith(
-                          color: colorScheme.onSurfaceVariant,
-                          fontSize: 12,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
+    final id = fmt['format_id'] as String;
+    return _streamRow(fmt, true, _selectedMuxedFormat == id, colors, text, () {
+      setState(() {
+        _selectedMuxedFormat = id;
+        _selectedVideoFormat = null;
+        _selectedAudioFormat = null;
+      });
+    });
   }
 
-  Widget _buildRadio(
-    bool isSelected,
-    String formatId,
-    ColorScheme colorScheme,
+  Widget _streamRow(
+    Map<String, dynamic> format,
+    bool video,
+    bool selected,
+    ColorScheme colors,
+    TextTheme text,
+    VoidCallback onTap,
   ) {
+    final height = format['height'];
+    final width = format['width'];
+    final codec = format[video ? 'vcodec' : 'acodec']
+        ?.toString()
+        .split('.')
+        .first;
+    final bitrate = format['abr'] ?? format['tbr'];
+    final fps = format['fps'];
+    final size = format['filesize'] ?? format['filesize_approx'];
+    final title = video
+        ? (height is num
+              ? (width is num && width < height
+                    ? '$width × $height'
+                    : '${height}p')
+              : 'Video stream')
+        : (codec == null ? 'Audio stream' : '${codec.toUpperCase()} audio');
+    final detail = [
+      if (video && codec != null) codec.toUpperCase(),
+      if (format['ext'] case final String ext) ext.toUpperCase(),
+      if (fps is num && fps > 0) '${fps.toInt()} fps',
+      if (bitrate is num && bitrate > 0) '${bitrate.toInt()} kbps',
+      if (format['dynamic_range'] == 'HDR') 'HDR',
+      _formatSize(size is num ? size.toInt() : null),
+    ].join(' · ');
     return Semantics(
-      label: 'Select format $formatId',
-      button: true,
-      selected: isSelected,
-      child: Container(
-        width: 20,
-        height: 20,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: isSelected
-                ? colorScheme.primary
-                : colorScheme.outline.withValues(alpha: 0.5),
-            width: 2,
-          ),
+      selected: selected,
+      child: ListTile(
+        selected: selected,
+        selectedTileColor: colors.surfaceContainer,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(GrablyticRadii.sm),
         ),
-        alignment: Alignment.center,
-        child: isSelected
-            ? Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: colorScheme.primary,
-                ),
-              )
-            : null,
+        leading: Icon(
+          selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+        ),
+        title: Text(title, style: text.componentTitle),
+        subtitle: Text(
+          detail,
+          style: text.mono.copyWith(color: colors.onSurfaceVariant),
+        ),
+        onTap: onTap,
       ),
     );
   }
@@ -2868,6 +2220,135 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The route owns playback so closing the drawer also releases the decoder.
+class _MediaPreview extends StatefulWidget {
+  const _MediaPreview({required this.stream, required this.thumbnail});
+
+  final Map<String, dynamic>? stream;
+  final String thumbnail;
+
+  @override
+  State<_MediaPreview> createState() => _MediaPreviewState();
+}
+
+class _MediaPreviewState extends State<_MediaPreview> {
+  VideoPlayerController? _controller;
+  bool _loading = false;
+  bool _failed = false;
+
+  Future<void> _startPlayback() async {
+    final stream = widget.stream;
+    final rawUrl = stream?['url'];
+    if (_loading || rawUrl is! String || rawUrl.isEmpty) return;
+    final rawHeaders = stream?['headers'];
+    final headers = <String, String>{
+      if (rawHeaders is Map)
+        for (final entry in rawHeaders.entries)
+          if (entry.key != null && entry.value != null)
+            entry.key.toString(): entry.value.toString(),
+    };
+
+    setState(() => _loading = true);
+    try {
+      final controller = VideoPlayerController.networkUrl(
+        Uri.parse(rawUrl),
+        httpHeaders: headers,
+      );
+      _controller = controller;
+      await controller.initialize();
+      if (!mounted) return;
+      await controller.play();
+    } on Exception {
+      if (mounted) {
+        _controller?.dispose();
+        _controller = null;
+        _failed = true;
+      }
+    } on UnimplementedError {
+      if (mounted) {
+        _controller?.dispose();
+        _controller = null;
+        _failed = true;
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    final rawUrl = widget.stream?['url'];
+    final previewAvailable = rawUrl is String && rawUrl.isNotEmpty && !_failed;
+    return Padding(
+      padding: const EdgeInsets.all(GrablyticSpacing.lg),
+      child: controller != null && controller.value.isInitialized && !_loading
+          ? ValueListenableBuilder<VideoPlayerValue>(
+              valueListenable: controller,
+              builder: (context, value, child) => Column(
+                children: [
+                  Expanded(
+                    child: Center(
+                      child: value.hasError
+                          ? const Text('This stream could not be played.')
+                          : AspectRatio(
+                              aspectRatio: value.aspectRatio,
+                              child: VideoPlayer(controller),
+                            ),
+                    ),
+                  ),
+                  if (!value.hasError)
+                    IconButton(
+                      tooltip: value.isPlaying
+                          ? 'Pause preview'
+                          : 'Play preview',
+                      onPressed: value.isPlaying
+                          ? controller.pause
+                          : controller.play,
+                      icon: Icon(
+                        value.isPlaying ? Icons.pause : Icons.play_arrow,
+                      ),
+                    ),
+                ],
+              ),
+            )
+          : Column(
+              children: [
+                Expanded(
+                  child: Center(
+                    child: widget.thumbnail.isEmpty
+                        ? const Icon(Icons.movie_outlined)
+                        : Image.network(
+                            widget.thumbnail,
+                            cacheWidth: thumbCacheWidthFor(360),
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, _, _) =>
+                                const Icon(Icons.broken_image_outlined),
+                          ),
+                  ),
+                ),
+                if (_loading)
+                  const CircularProgressIndicator()
+                else if (previewAvailable)
+                  TextButton.icon(
+                    onPressed: _startPlayback,
+                    icon: const Icon(Icons.play_arrow),
+                    label: const Text('Preview Stream'),
+                  )
+                else
+                  const Text('Playback unavailable'),
+              ],
+            ),
     );
   }
 }
