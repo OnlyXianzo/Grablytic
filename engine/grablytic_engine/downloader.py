@@ -1681,10 +1681,13 @@ def _check_transfer_pause(download_id, progress, opts, cancel) -> None:
             raise KeyboardInterrupt("Download cancelled by user")
         slot["pause_available"] = can_pause
         if can_pause and slot.get("pause_requested"):
-            raise _DownloadPaused({
-                "downloaded_bytes": progress.get("downloaded_bytes"),
-                "total_bytes": progress.get("total_bytes") or progress.get("total_bytes_estimate"),
-            })
+            raise _DownloadPaused(
+                {
+                    "downloaded_bytes": progress.get("downloaded_bytes"),
+                    "total_bytes": progress.get("total_bytes")
+                    or progress.get("total_bytes_estimate"),
+                }
+            )
 
 
 def pause_download(download_id: str) -> dict:
@@ -1727,10 +1730,12 @@ def _run_download_attempts(
                     raise KeyboardInterrupt("Download cancelled by user")
                 _check_transfer_pause(download_id, progress, opts, cancel)
 
-            ydl = YoutubeDL({
-                **opts,
-                "progress_hooks": [control_hook, *opts.get("progress_hooks", [])],
-            })
+            ydl = YoutubeDL(
+                {
+                    **opts,
+                    "progress_hooks": [control_hook, *opts.get("progress_hooks", [])],
+                }
+            )
             ydl.download([url])
         except Exception as exc:
             error = classify_error(exc)
@@ -1953,7 +1958,10 @@ def _report_download_crash(
 
 
 def _finish_download_worker(
-    download_id: str, slot_token, event_callback, paused_result=None,
+    download_id: str,
+    slot_token,
+    event_callback,
+    paused_result=None,
 ) -> None:
     log.clear_context()
     _set_current_cancel_event(None)
@@ -1968,8 +1976,18 @@ def _finish_download_worker(
             _send_terminal_result(
                 event_callback,
                 result_queue,
-                {"type": "event", "event": "paused", "download_id": download_id, **checkpoint},
-                {"success": False, "paused": True, "download_id": download_id, **checkpoint},
+                {
+                    "type": "event",
+                    "event": "paused",
+                    "download_id": download_id,
+                    **checkpoint,
+                },
+                {
+                    "success": False,
+                    "paused": True,
+                    "download_id": download_id,
+                    **checkpoint,
+                },
             )
     if event_callback is not None:
         _mark_result_delivered(download_id)
@@ -2037,7 +2055,9 @@ def download_thread(
         except BaseException as exc:
             _report_download_crash(exc, download_id, event_callback, result)
         finally:
-            _finish_download_worker(download_id, slot_token, event_callback, paused_result)
+            _finish_download_worker(
+                download_id, slot_token, event_callback, paused_result
+            )
 
 
 def _start_download_preflight(download_id: str, url: str) -> dict | None:

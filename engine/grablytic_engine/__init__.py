@@ -34,7 +34,10 @@ from grablytic_engine.persistent import (
     read_log_tail as server_log_tail,
 )
 from grablytic_engine.logger import flush_log_sinks
-from grablytic_engine.github_notifier import notify_exception, fingerprint as issue_fingerprint
+from grablytic_engine.github_notifier import (
+    notify_exception,
+    fingerprint as issue_fingerprint,
+)
 from grablytic_engine.scheduler_check import (
     flat_entry_video_id,
     flat_entries_to_ids,
