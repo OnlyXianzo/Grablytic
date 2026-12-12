@@ -239,7 +239,7 @@ class TestBinariesList:
         )
         res = boot.bootstrap()
         assert res["contract_version"] == 1
-        assert res["contract_version_string"] == "1.0"
+        assert res["contract_version_string"] == "1.1"
         assert "ffmpeg_ok" in res and "quickjs_ok" in res
 
 

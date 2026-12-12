@@ -80,6 +80,12 @@ class MockEngineService implements EngineService {
   }
 
   @override
+  Future<Map<String, dynamic>> pauseDownload(String downloadId) async => {
+    'success': false,
+    'error_type': 'ERROR_PAUSE_UNAVAILABLE',
+  };
+
+  @override
   Future<Map<String, dynamic>> cancelDownload(String downloadId) async {
     return {'success': true, 'download_id': downloadId, 'cancelled': true};
   }
@@ -370,11 +376,7 @@ class MockEngineService implements EngineService {
   @override
   Future<Map<String, dynamic>> requestNotificationPermission() async {
     mockNotificationsGranted = true;
-    return {
-      'success': true,
-      'supported': true,
-      'granted': true,
-    };
+    return {'success': true, 'supported': true, 'granted': true};
   }
 
   @override

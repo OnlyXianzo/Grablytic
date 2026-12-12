@@ -1,3 +1,4 @@
+import '../widgets/settings_components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/text_styles.dart';
@@ -64,8 +65,9 @@ class SponsorBlockSettingsScreen extends ConsumerWidget {
                   value: selected,
                   onChanged: (val) {
                     final notifier = ref.read(settingsProvider.notifier);
-                    final current =
-                        List<String>.from(settings.sponsorBlockCats);
+                    final current = List<String>.from(
+                      settings.sponsorBlockCats,
+                    );
                     if (val) {
                       current.add(code);
                     } else {
@@ -130,51 +132,10 @@ class _SponsorBlockToggle extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return Semantics(
-      label: '$title, ${value ? 'enabled' : 'disabled'}',
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        child: Row(
-          children: [
-            Semantics(
-              label: title,
-              child: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainer,
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: colorScheme.primary, size: 20),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Text(
-                title,
-                style: textTheme.bodyLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            Switch.adaptive(
-              value: value,
-              onChanged: onChanged,
-              activeTrackColor: colorScheme.primary,
-              inactiveTrackColor: colorScheme.surfaceContainerHighest,
-              thumbColor: WidgetStateProperty.resolveWith((states) {
-                if (states.contains(WidgetState.selected)) {
-                  return colorScheme.onPrimary;
-                }
-                return colorScheme.outline;
-              }),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SettingsSwitchRow(
+    icon: icon,
+    title: title,
+    value: value,
+    onChanged: onChanged,
+  );
 }

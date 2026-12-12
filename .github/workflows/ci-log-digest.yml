@@ -164,6 +164,25 @@ jobs:
               body = body.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
               print(f"::error::{body}")
 
+          # Flutter can summarize failures before a long passing-tests group.
+          # Emit those earlier diagnostics before the final step summary.
+          if any("Run flutter test" in line for line in lines):
+              labels = list(dict.fromkeys(
+                  line.removeprefix("##[group]").strip()
+                  for line in lines
+                  if ("❌" in line or "[E]" in line) and ".dart" in line
+              ))
+              for offset in range(0, len(labels[:24]), 4):
+                  emit(labels[offset:offset + 4])
+              diagnostics = list(dict.fromkeys(
+                  line.strip() for line in lines if re.search(
+                      r"Expected:|Actual:|overflowed|file:///.*test/[^\s]+\.dart",
+                      line,
+                  )
+              ))
+              for offset in range(0, len(diagnostics[:24]), 4):
+                  emit(diagnostics[offset:offset + 4])
+
           # 1. Best signal: the block that precedes the step's own error marker.
           #    The end of a job log is post-job git/checkout cleanup, never the
           #    failure, so the marker is what anchors the report.

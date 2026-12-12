@@ -8,6 +8,7 @@ abstract class EngineService {
     required String networkType,
   });
   Future<Map<String, dynamic>> cancelDownload(String downloadId);
+  Future<Map<String, dynamic>> pauseDownload(String downloadId);
   Stream<Map<String, dynamic>> get progressStream;
   Future<Map<String, dynamic>> getFormats({
     required String url,

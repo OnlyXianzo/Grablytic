@@ -61,6 +61,7 @@ Duration requestTimeoutForMethod(String method) {
 @visibleForTesting
 bool isFastLaneMethod(String method) =>
     method == EngineMethods.cancelDownload ||
+    method == EngineMethods.pauseDownload ||
     method == EngineMethods.queueStatus;
 
 class DesktopEngineService implements EngineService {
@@ -88,6 +89,7 @@ class DesktopEngineService implements EngineService {
     if (_timedOutIds.length > 64) _timedOutIds.clear();
     _timedOutIds.add(id);
   }
+
   final _progressController =
       StreamController<Map<String, dynamic>>.broadcast();
 
@@ -684,9 +686,7 @@ class DesktopEngineService implements EngineService {
       if (!completer.isCompleted) {
         _pending.remove(id);
         completer.completeError(
-          Exception(
-            'Engine did not start within ${_startupBudget.inSeconds}s',
-          ),
+          Exception('Engine did not start within ${_startupBudget.inSeconds}s'),
         );
       }
     });
@@ -782,6 +782,10 @@ class DesktopEngineService implements EngineService {
       'network_type': networkType,
     });
   }
+
+  @override
+  Future<Map<String, dynamic>> pauseDownload(String downloadId) =>
+      _sendRequest(EngineMethods.pauseDownload, {'download_id': downloadId});
 
   @override
   Future<Map<String, dynamic>> cancelDownload(String downloadId) async {
@@ -1032,18 +1036,31 @@ class DesktopEngineService implements EngineService {
     try {
       final os = Platform.operatingSystem;
       if (os == 'linux') {
-        await Process.start('xdg-open', [uri.toString()], mode: ProcessStartMode.detached);
+        await Process.start('xdg-open', [
+          uri.toString(),
+        ], mode: ProcessStartMode.detached);
       } else if (os == 'macos') {
-        await Process.start('open', [uri.toString()], mode: ProcessStartMode.detached);
+        await Process.start('open', [
+          uri.toString(),
+        ], mode: ProcessStartMode.detached);
       } else if (os == 'windows') {
-        await Process.start('rundll32.exe', ['url.dll,FileProtocolHandler', uri.toString()], mode: ProcessStartMode.detached);
+        await Process.start('rundll32.exe', [
+          'url.dll,FileProtocolHandler',
+          uri.toString(),
+        ], mode: ProcessStartMode.detached);
       } else {
-        return EngineEnvelope.error(errorType: 'ERROR_UNSUPPORTED', message: 'Not supported on this platform');
+        return EngineEnvelope.error(
+          errorType: 'ERROR_UNSUPPORTED',
+          message: 'Not supported on this platform',
+        );
       }
       return {'success': true};
     } on ProcessException catch (e) {
       AppLogger.warn('Could not open the browser: $e', tag: 'engine');
-      return EngineEnvelope.error(errorType: 'ERROR_TRANSPORT', message: 'Could not open the browser');
+      return EngineEnvelope.error(
+        errorType: 'ERROR_TRANSPORT',
+        message: 'Could not open the browser',
+      );
     }
   }
 
@@ -1104,5 +1121,3 @@ class DesktopEngineService implements EngineService {
     required String message,
   }) async {}
 }
-
-

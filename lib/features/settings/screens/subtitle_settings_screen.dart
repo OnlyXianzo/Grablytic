@@ -1,3 +1,4 @@
+import '../widgets/settings_components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/settings_provider.dart';
@@ -52,8 +53,9 @@ class SubtitleSettingsScreen extends ConsumerWidget {
                 title: 'Download Subtitles',
                 subtitle: 'Fetch subtitle tracks alongside media',
                 value: settings.downloadSubtitles,
-                onChanged: () =>
-                    ref.read(settingsProvider.notifier).toggleDownloadSubtitles(),
+                onChanged: () => ref
+                    .read(settingsProvider.notifier)
+                    .toggleDownloadSubtitles(),
                 colorScheme: colorScheme,
               ),
               if (settings.downloadSubtitles) ...[
@@ -79,7 +81,8 @@ class SubtitleSettingsScreen extends ConsumerWidget {
                       onSelected: (val) {
                         final notifier = ref.read(settingsProvider.notifier);
                         final current = List<String>.from(
-                            settings.subtitleLanguages);
+                          settings.subtitleLanguages,
+                        );
                         if (val) {
                           current.add(code);
                         } else {
@@ -105,8 +108,9 @@ class SubtitleSettingsScreen extends ConsumerWidget {
                 title: 'Auto-generated Subtitles',
                 subtitle: 'Include YouTube auto-captions when available',
                 value: settings.downloadAutoSubtitles,
-                onChanged: () =>
-                    ref.read(settingsProvider.notifier).toggleDownloadAutoSubtitles(),
+                onChanged: () => ref
+                    .read(settingsProvider.notifier)
+                    .toggleDownloadAutoSubtitles(),
                 colorScheme: colorScheme,
               ),
               _SubtitleSwitch(
@@ -144,56 +148,11 @@ class _SubtitleSwitch extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainer,
-              borderRadius: BorderRadius.circular(13),
-            ),
-            child: Icon(icon, color: colorScheme.primary, size: 20),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: textTheme.bodyLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  subtitle,
-                  style: textTheme.labelSmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Switch.adaptive(
-            value: value,
-            onChanged: (_) => onChanged(),
-            activeTrackColor: colorScheme.primary,
-            inactiveTrackColor: colorScheme.surfaceContainerHighest,
-            thumbColor: WidgetStateProperty.resolveWith((states) {
-              if (states.contains(WidgetState.selected)) {
-                return colorScheme.onPrimary;
-              }
-              return colorScheme.outline;
-            }),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SettingsSwitchRow(
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
+    value: value,
+    onChanged: (_) => onChanged(),
+  );
 }

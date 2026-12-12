@@ -73,11 +73,7 @@ class _SoundCloudMockEngine extends MockEngineService {
     required String networkType,
   }) async {
     lastStartDownloadConfig = config;
-    return {
-      'success': true,
-      'queued': false,
-      'download_id': downloadId,
-    };
+    return {'success': true, 'queued': false, 'download_id': downloadId};
   }
 }
 
@@ -92,11 +88,7 @@ class _VideoAudioMockEngine extends MockEngineService {
     required String networkType,
   }) async {
     lastStartDownloadConfig = config;
-    return {
-      'success': true,
-      'queued': false,
-      'download_id': downloadId,
-    };
+    return {'success': true, 'queued': false, 'download_id': downloadId};
   }
 }
 
@@ -107,111 +99,133 @@ Future<SharedPreferences> _prefs() async {
 
 void main() {
   group('FormatPickerScreen Audio & SoundCloud Tests', () {
-    testWidgets('pure audio source (SoundCloud) defaults to single audio selection and passes audio_only: true', (tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'pure audio source (SoundCloud) defaults to single audio selection and passes audio_only: true',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      final prefs = await _prefs();
-      final mockEngine = _SoundCloudMockEngine();
+        final prefs = await _prefs();
+        final mockEngine = _SoundCloudMockEngine();
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            sharedPreferencesProvider.overrideWithValue(prefs),
-            proxySecretStoreProvider.overrideWithValue(FakeProxySecretStore()),
-            engineProvider.overrideWithValue(mockEngine),
-          ],
-          child: const MaterialApp(
-            home: FormatPickerScreen(
-              url: 'https://soundcloud.com/artist/track',
-              title: 'SoundCloud Track',
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              proxySecretStoreProvider.overrideWithValue(
+                FakeProxySecretStore(),
+              ),
+              engineProvider.overrideWithValue(mockEngine),
+            ],
+            child: const MaterialApp(
+              home: FormatPickerScreen(
+                url: 'https://soundcloud.com/artist/track',
+                title: 'SoundCloud Track',
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      // Video streams section should NOT be present
-      expect(find.textContaining('Video streams'), findsNothing);
-      expect(find.textContaining('Combined streams'), findsNothing);
+        // Video streams section should NOT be present
+        expect(find.textContaining('Video streams'), findsNothing);
+        expect(find.textContaining('Combined streams'), findsNothing);
 
-      // Audio streams section SHOULD be present
-      expect(find.textContaining('Audio streams'), findsOneWidget);
+        // Audio streams section SHOULD be present
+        expect(find.textContaining('Audio streams'), findsOneWidget);
 
-      // Preferred container should default to an audio container (m4a)
-      expect(find.text('M4A (Recommended)'), findsOneWidget);
+        // Preferred container should default to an audio container (m4a)
+        expect(find.text('M4A'), findsOneWidget);
 
-      // Tap Download Now button
-      final downloadBtn = find.widgetWithText(ElevatedButton, 'Download Now');
-      expect(downloadBtn, findsOneWidget);
-      await tester.tap(downloadBtn);
-      await tester.pumpAndSettle();
+        // Tap Download Now button
+        final downloadBtn = find.widgetWithText(ElevatedButton, 'Download Now');
+        expect(downloadBtn, findsOneWidget);
+        await tester.tap(downloadBtn);
+        await tester.pumpAndSettle();
 
-      // Verify engine received audio_only: true and explicit_audio_format_id
-      expect(mockEngine.lastStartDownloadConfig, isNotNull);
-      expect(mockEngine.lastStartDownloadConfig!['audio_only'], isTrue);
-      expect(mockEngine.lastStartDownloadConfig!['explicit_format_id'], isNull);
-      expect(mockEngine.lastStartDownloadConfig!['explicit_audio_format_id'], 'hls_aac_160k');
-      expect(mockEngine.lastStartDownloadConfig!['container'], 'm4a');
-    });
+        // Verify engine received audio_only: true and explicit_audio_format_id
+        expect(mockEngine.lastStartDownloadConfig, isNotNull);
+        expect(mockEngine.lastStartDownloadConfig!['audio_only'], isTrue);
+        expect(
+          mockEngine.lastStartDownloadConfig!['explicit_format_id'],
+          isNull,
+        );
+        expect(
+          mockEngine.lastStartDownloadConfig!['explicit_audio_format_id'],
+          'hls_aac_160k',
+        );
+        expect(mockEngine.lastStartDownloadConfig!['container'], 'm4a');
+      },
+    );
 
-    testWidgets('video+audio source switches to clean audio-only mode via segmented button', (tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'video+audio source switches to clean audio-only mode via segmented button',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-      final prefs = await _prefs();
-      final mockEngine = _VideoAudioMockEngine();
+        final prefs = await _prefs();
+        final mockEngine = _VideoAudioMockEngine();
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            sharedPreferencesProvider.overrideWithValue(prefs),
-            proxySecretStoreProvider.overrideWithValue(FakeProxySecretStore()),
-            engineProvider.overrideWithValue(mockEngine),
-          ],
-          child: const MaterialApp(
-            home: FormatPickerScreen(
-              url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-              title: 'Sample Video',
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              proxySecretStoreProvider.overrideWithValue(
+                FakeProxySecretStore(),
+              ),
+              engineProvider.overrideWithValue(mockEngine),
+            ],
+            child: const MaterialApp(
+              home: FormatPickerScreen(
+                url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+                title: 'Sample Video',
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      // Initially Video + Audio is selected and Video streams is visible
-      expect(find.text('Video + audio'), findsOneWidget);
-      expect(find.text('Audio only'), findsOneWidget);
-      expect(find.textContaining('Video streams'), findsOneWidget);
-      expect(find.text('MKV (Recommended)'), findsOneWidget);
+        // Initially Video + Audio is selected and Video streams is visible
+        expect(find.text('Video + audio'), findsOneWidget);
+        expect(find.text('Audio only'), findsOneWidget);
+        expect(find.textContaining('Video streams'), findsOneWidget);
+        expect(find.text('MKV'), findsOneWidget);
 
-      // Tap 'Audio Only' segment
-      await tester.tap(find.text('Audio only'));
-      await tester.pumpAndSettle();
+        // Tap 'Audio Only' segment
+        await tester.tap(find.text('Audio only'));
+        await tester.pumpAndSettle();
 
-      // Video streams is now hidden in Audio Only mode
-      expect(find.textContaining('Video streams'), findsNothing);
-      expect(find.textContaining('Audio streams'), findsOneWidget);
+        // Video streams is now hidden in Audio Only mode
+        expect(find.textContaining('Video streams'), findsNothing);
+        expect(find.textContaining('Audio streams'), findsOneWidget);
 
-      // Preferred container switched to audio container
-      expect(find.text('M4A (Recommended)'), findsOneWidget);
+        // Preferred container switched to audio container
+        expect(find.text('M4A'), findsOneWidget);
 
-      // Tap Download Now
-      final downloadBtn = find.widgetWithText(ElevatedButton, 'Download Now');
-      expect(downloadBtn, findsOneWidget);
-      await tester.tap(downloadBtn);
-      await tester.pumpAndSettle();
+        // Tap Download Now
+        final downloadBtn = find.widgetWithText(ElevatedButton, 'Download Now');
+        expect(downloadBtn, findsOneWidget);
+        await tester.tap(downloadBtn);
+        await tester.pumpAndSettle();
 
-      // Engine receives audio_only: true with explicit_format_id: null
-      expect(mockEngine.lastStartDownloadConfig, isNotNull);
-      expect(mockEngine.lastStartDownloadConfig!['audio_only'], isTrue);
-      expect(mockEngine.lastStartDownloadConfig!['explicit_format_id'], isNull);
-      expect(mockEngine.lastStartDownloadConfig!['explicit_audio_format_id'], isNotNull);
-      expect(mockEngine.lastStartDownloadConfig!['container'], 'm4a');
-    });
+        // Engine receives audio_only: true with explicit_format_id: null
+        expect(mockEngine.lastStartDownloadConfig, isNotNull);
+        expect(mockEngine.lastStartDownloadConfig!['audio_only'], isTrue);
+        expect(
+          mockEngine.lastStartDownloadConfig!['explicit_format_id'],
+          isNull,
+        );
+        expect(
+          mockEngine.lastStartDownloadConfig!['explicit_audio_format_id'],
+          isNotNull,
+        );
+        expect(mockEngine.lastStartDownloadConfig!['container'], 'm4a');
+      },
+    );
   });
 }

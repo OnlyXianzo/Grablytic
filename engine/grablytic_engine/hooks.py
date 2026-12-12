@@ -210,6 +210,7 @@ def build_progress_hook(queue: _queue.Queue, download_id: str, event_callback=No
                 {
                     "type": "event",
                     "event": "downloading",
+                    "pause_available": d.get("pause_available", False),
                     "download_id": download_id,
                     "downloaded_bytes": d.get("downloaded_bytes", 0),
                     "total_bytes": d.get("total_bytes")

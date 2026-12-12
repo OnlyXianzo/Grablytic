@@ -91,6 +91,13 @@ Future<SharedPreferences> _prefs() async {
   return SharedPreferences.getInstance();
 }
 
+Future<void> _openAdvanced(WidgetTester tester) async {
+  final advanced = find.text('Advanced options');
+  await tester.ensureVisible(advanced);
+  await tester.tap(advanced);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() {
     PickerSessionState.instance.reset();
@@ -208,6 +215,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await _openAdvanced(tester);
       // Verify Quality and Subtitles are visible
       expect(find.text('Quality:'), findsOneWidget);
       expect(find.text('720p (HD)'), findsOneWidget);
@@ -215,7 +223,7 @@ void main() {
       expect(find.text('Clip / Trim Range'), findsOneWidget);
 
       // Verify 720p format was selected due to quality ceiling
-      expect(find.textContaining('Selected: 136'), findsOneWidget);
+      expect(find.textContaining('720 p ·'), findsOneWidget);
 
       // Tap Download Now and verify config forwarding
       final downloadBtn = find.widgetWithText(ElevatedButton, 'Download Now');
@@ -224,6 +232,7 @@ void main() {
 
       expect(mockEngine.lastStartDownloadConfig, isNotNull);
       expect(mockEngine.lastStartDownloadConfig!['quality_ceiling'], '720p');
+      expect(mockEngine.lastStartDownloadConfig!['explicit_format_id'], '136');
       expect(mockEngine.lastStartDownloadConfig!['embed_subtitles'], isTrue);
       expect(mockEngine.lastStartDownloadConfig!['download_subtitles'], isTrue);
     });
@@ -243,7 +252,9 @@ void main() {
           ProviderScope(
             overrides: [
               sharedPreferencesProvider.overrideWithValue(prefs),
-              proxySecretStoreProvider.overrideWithValue(FakeProxySecretStore()),
+              proxySecretStoreProvider.overrideWithValue(
+                FakeProxySecretStore(),
+              ),
               engineProvider.overrideWithValue(mockEngine),
             ],
             child: const MaterialApp(
@@ -260,6 +271,7 @@ void main() {
         await tester.tap(find.text('Audio only'));
         await tester.pumpAndSettle();
 
+        await _openAdvanced(tester);
         // Quality should be hidden
         expect(find.text('Quality:'), findsNothing);
 
@@ -296,7 +308,9 @@ void main() {
           ProviderScope(
             overrides: [
               sharedPreferencesProvider.overrideWithValue(prefs),
-              proxySecretStoreProvider.overrideWithValue(FakeProxySecretStore()),
+              proxySecretStoreProvider.overrideWithValue(
+                FakeProxySecretStore(),
+              ),
               engineProvider.overrideWithValue(mockEngine),
             ],
             child: const MaterialApp(
@@ -310,6 +324,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Enable Clip / Trim Range
+        await _openAdvanced(tester);
         final clipSwitch = find.byKey(const Key('clip_range_switch'));
         expect(clipSwitch, findsOneWidget);
         await tester.tap(clipSwitch);

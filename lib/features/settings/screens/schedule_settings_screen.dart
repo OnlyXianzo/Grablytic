@@ -1,3 +1,5 @@
+import '../../../core/theme/text_styles.dart';
+import '../widgets/settings_components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/engine/engine_provider.dart';
@@ -17,12 +19,7 @@ class ScheduleSettingsScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          'Download Schedule',
-          style: TextStyle(fontFamily: 'InstrumentSans',
-            fontWeight: FontWeight.w600,
-          ),
-        ),
+        title: Text('Download Schedule', style: textTheme.sectionHeading),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -35,7 +32,8 @@ class ScheduleSettingsScreen extends ConsumerWidget {
                 title: 'Enable Schedule',
                 subtitle: 'Restrict downloads to specific times',
                 value: settings.scheduleEnabled,
-                onChanged: () => notifier.setScheduleEnabled(!settings.scheduleEnabled),
+                onChanged: () =>
+                    notifier.setScheduleEnabled(!settings.scheduleEnabled),
                 colorScheme: colorScheme,
               ),
               const SizedBox(height: 24),
@@ -47,7 +45,10 @@ class ScheduleSettingsScreen extends ConsumerWidget {
                     final initialMinute = int.tryParse(parts[1]) ?? 0;
                     final picked = await showTimePicker(
                       context: context,
-                      initialTime: TimeOfDay(hour: initialHour, minute: initialMinute),
+                      initialTime: TimeOfDay(
+                        hour: initialHour,
+                        minute: initialMinute,
+                      ),
                     );
                     if (picked != null && context.mounted) {
                       notifier.setScheduleTime(
@@ -79,8 +80,10 @@ class ScheduleSettingsScreen extends ConsumerWidget {
                     return ChoiceChip(
                       label: Text(
                         _dayLabels[i],
-                        style: TextStyle(fontFamily: 'InstrumentSans',
-                          fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                        style: textTheme.contentBody.copyWith(
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.normal,
                         ),
                       ),
                       selected: selected,
@@ -98,7 +101,11 @@ class ScheduleSettingsScreen extends ConsumerWidget {
                       },
                       selectedColor: colorScheme.primaryContainer,
                       backgroundColor: colorScheme.surfaceContainer,
-                      labelStyle: TextStyle(color: selected ? colorScheme.onPrimaryContainer : colorScheme.onSurface),
+                      labelStyle: TextStyle(
+                        color: selected
+                            ? colorScheme.onPrimaryContainer
+                            : colorScheme.onSurface,
+                      ),
                     );
                   }),
                 ),
@@ -132,7 +139,8 @@ class ScheduleSettingsScreen extends ConsumerWidget {
                   title: 'Wi-Fi Only',
                   subtitle: 'Only check and download on unmetered Wi-Fi',
                   value: settings.scheduleWifiOnly,
-                  onChanged: () => notifier.setScheduleWifiOnly(!settings.scheduleWifiOnly),
+                  onChanged: () =>
+                      notifier.setScheduleWifiOnly(!settings.scheduleWifiOnly),
                   colorScheme: colorScheme,
                 ),
                 const SizedBox(height: 16),
@@ -141,7 +149,9 @@ class ScheduleSettingsScreen extends ConsumerWidget {
                   title: 'Require Charging',
                   subtitle: 'Only check and download while plugged into power',
                   value: settings.scheduleRequiresCharging,
-                  onChanged: () => notifier.setScheduleRequiresCharging(!settings.scheduleRequiresCharging),
+                  onChanged: () => notifier.setScheduleRequiresCharging(
+                    !settings.scheduleRequiresCharging,
+                  ),
                   colorScheme: colorScheme,
                 ),
                 const SizedBox(height: 16),
@@ -152,7 +162,8 @@ class ScheduleSettingsScreen extends ConsumerWidget {
                   child: _SettingTile(
                     icon: Icons.battery_charging_full,
                     title: 'Battery Optimization',
-                    subtitle: 'Configure Android battery limits for overnight reliability',
+                    subtitle:
+                        'Configure Android battery limits for overnight reliability',
                     colorScheme: colorScheme,
                   ),
                 ),
@@ -196,64 +207,13 @@ class _SettingSwitch extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
-
-    return Semantics(
-      label: '$title, $subtitle, ${value ? 'enabled' : 'disabled'}',
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        child: Row(
-          children: [
-            Semantics(
-              label: title,
-              child: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainer,
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: colorScheme.primary, size: 20),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: textTheme.bodyLarge?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    style: textTheme.labelSmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Switch.adaptive(
-              value: value,
-              onChanged: (_) => onChanged(),
-              activeTrackColor: colorScheme.primary,
-              inactiveTrackColor: colorScheme.surfaceContainerHighest,
-              thumbColor: WidgetStateProperty.resolveWith((states) {
-                if (states.contains(WidgetState.selected)) {
-                  return colorScheme.onPrimary;
-                }
-                return colorScheme.outline;
-              }),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SettingsSwitchRow(
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
+    value: value,
+    onChanged: (_) => onChanged(),
+  );
 }
 
 class _SettingTile extends StatelessWidget {
@@ -273,50 +233,10 @@ class _SettingTile extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: '$title, $subtitle',
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-        child: Row(
-          children: [
-            Semantics(
-              label: title,
-              child: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: colorScheme.surfaceContainer,
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: colorScheme.primary, size: 20),
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: Theme.of(context).textTheme.bodyLarge),
-                  Text(
-                    subtitle,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: colorScheme.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            trailing ??
-                Semantics(
-                  label: 'Tap to change',
-                  child: Icon(Icons.chevron_right, color: colorScheme.outline, size: 20),
-                ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SettingsRow(
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
+    trailing: trailing ?? const Icon(Icons.chevron_right),
+  );
 }

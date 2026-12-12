@@ -32,6 +32,7 @@ class DownloadOverflowButton extends ConsumerWidget {
       item.status == 'downloading' ||
       item.status == 'pending' ||
       item.status == 'cancelling' ||
+      item.status == 'pausing' ||
       item.status == 'queued';
 
   bool get _isTerminal =>
@@ -58,10 +59,10 @@ class DownloadOverflowButton extends ConsumerWidget {
         elevation: 3,
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-        icon: const Icon(
+        icon: Icon(
           Icons.more_horiz_rounded,
-          size: 19,
-          color: Color(0xFF8C7D73),
+          size: 20,
+          color: colorScheme.onSurfaceVariant,
         ),
         tooltip: 'More options',
         onSelected: (value) => _onSelected(context, ref, value),
@@ -90,9 +91,7 @@ class DownloadOverflowButton extends ConsumerWidget {
                 Icon(
                   Icons.cancel_outlined,
                   size: 18,
-                  color: _isActive
-                      ? colorScheme.error
-                      : disabledColor,
+                  color: _isActive ? colorScheme.error : disabledColor,
                 ),
                 const SizedBox(width: 12),
                 Flexible(
@@ -101,8 +100,7 @@ class DownloadOverflowButton extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color:
-                          _isActive ? colorScheme.error : disabledColor,
+                      color: _isActive ? colorScheme.error : disabledColor,
                     ),
                   ),
                 ),
@@ -144,9 +142,7 @@ class DownloadOverflowButton extends ConsumerWidget {
                 Icon(
                   Icons.refresh,
                   size: 18,
-                  color: _isTerminal
-                      ? colorScheme.primary
-                      : disabledColor,
+                  color: _isTerminal ? colorScheme.primary : disabledColor,
                 ),
                 const SizedBox(width: 12),
                 Flexible(
@@ -158,9 +154,7 @@ class DownloadOverflowButton extends ConsumerWidget {
                               : 'Retry download'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: _isTerminal ? null : disabledColor,
-                    ),
+                    style: TextStyle(color: _isTerminal ? null : disabledColor),
                   ),
                 ),
               ],
@@ -182,9 +176,7 @@ class DownloadOverflowButton extends ConsumerWidget {
                     'Download audio from source',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: !_isActive ? null : disabledColor,
-                    ),
+                    style: TextStyle(color: !_isActive ? null : disabledColor),
                   ),
                 ),
               ],

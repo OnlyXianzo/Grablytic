@@ -1,3 +1,4 @@
+import 'package:grablytic/core/widgets/grablytic_components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -43,9 +44,7 @@ Future<void> _pumpHome(
           return notifier;
         }),
       ],
-      child: MaterialApp(
-        home: HomeScreen(onSeeAll: onSeeAll),
-      ),
+      child: MaterialApp(home: HomeScreen(onSeeAll: onSeeAll)),
     ),
   );
   await tester.pumpAndSettle();
@@ -55,28 +54,49 @@ void main() {
   setUpAll(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('dev.fluttercommunity.plus/connectivity'),
-      (MethodCall call) async {
-        if (call.method == 'check') return ['wifi'];
-        return null;
-      },
-    );
+          const MethodChannel('dev.fluttercommunity.plus/connectivity'),
+          (MethodCall call) async {
+            if (call.method == 'check') return ['wifi'];
+            return null;
+          },
+        );
+  });
+
+  testWidgets('URL input survives desktop layout resize', (tester) async {
+    tester.view.physicalSize = const Size(393, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await _pumpHome(tester, prefs, MockEngineService());
+
+    final field = find.byType(TextField);
+    const url = 'https://example.com/video';
+    await tester.enterText(field, url);
+    tester.view.physicalSize = const Size(1024, 850);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<TextField>(field).controller!.text, url);
   });
 
   setUp(() => ExtractionCache.instance.clear());
 
   group('Home P4-3 fidelity (hero + pill + opts + sections)', () {
-    testWidgets('hero shows brand row and headline, Download submits URL',
-        (tester) async {
+    testWidgets('hero shows brand row and headline, Download submits URL', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues({'onboardingCompleted': true});
       final prefs = await SharedPreferences.getInstance();
       await _pumpHome(tester, prefs, MockEngineService());
-      expect(find.text('Save video and audio for offline.'), findsOneWidget);
-      expect(find.text('Download'), findsOneWidget);
-      await tester.enterText(find.byType(TextField),
-          'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+      expect(find.text('Save media offline'), findsOneWidget);
+      expect(find.text('Grab'), findsOneWidget);
+      await tester.enterText(
+        find.byType(TextField),
+        'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      );
       await tester.pump();
-      await tester.tap(find.text('Download'));
+      await tester.tap(find.text('Grab'));
       await tester.pumpAndSettle();
       expect(find.byType(FormatPickerScreen), findsOneWidget);
     });
@@ -97,8 +117,9 @@ void main() {
       expect(find.byType(PresetsScreen), findsOneWidget);
     });
 
-    testWidgets('opts tiles reflect audio preset as Audio + OPUS (bug fix)',
-        (tester) async {
+    testWidgets('opts tiles reflect audio preset as Audio + OPUS (bug fix)', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues({
         'onboardingCompleted': true,
         'activePresetId': 'preset_opus',
@@ -110,8 +131,9 @@ void main() {
       expect(find.text('OPUS'), findsOneWidget);
     });
 
-    testWidgets('downloading and recent sections render with See-all',
-        (tester) async {
+    testWidgets('downloading and recent sections render with See-all', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues({'onboardingCompleted': true});
       final prefs = await SharedPreferences.getInstance();
       var seenAll = false;
@@ -126,6 +148,8 @@ void main() {
             url: 'https://example.com/1',
             status: 'downloading',
             progress: 0.2,
+            downloadedBytes: 20,
+            totalBytes: 100,
           ),
           DownloadItem(
             id: 'dl-2',
@@ -136,7 +160,7 @@ void main() {
         ],
         onSeeAll: () => seenAll = true,
       );
-      expect(find.text('Downloading'), findsOneWidget);
+      expect(find.widgetWithText(SectionLabel, 'Downloading'), findsOneWidget);
       expect(find.text('Live One'), findsOneWidget);
       expect(find.text('Recent'), findsOneWidget);
       expect(find.text('Done One'), findsOneWidget);
@@ -147,91 +171,70 @@ void main() {
       expect(seenAll, isTrue);
     });
 
-    testWidgets('tactile progress groove and calibrated telemetry rows render properly',
-        (tester) async {
-      SharedPreferences.setMockInitialValues({'onboardingCompleted': true});
-      final prefs = await SharedPreferences.getInstance();
-      await _pumpHome(
-        tester,
-        prefs,
-        MockEngineService(),
-        items: [
-          DownloadItem(
-            id: 'dl-test',
-            title: 'Live Stream',
-            url: 'https://example.com/test',
-            status: 'downloading',
-            progress: 0.45,
-            downloadedBytes: 45000000,
-            totalBytes: 100000000,
-            speed: 5242880,
-            eta: 125,
-          ),
-        ],
-      );
+    testWidgets(
+      'tactile progress groove and calibrated telemetry rows render properly',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({'onboardingCompleted': true});
+        final prefs = await SharedPreferences.getInstance();
+        await _pumpHome(
+          tester,
+          prefs,
+          MockEngineService(),
+          items: [
+            DownloadItem(
+              id: 'dl-test',
+              title: 'Live Stream',
+              url: 'https://example.com/test',
+              status: 'downloading',
+              progress: 0.45,
+              downloadedBytes: 45000000,
+              totalBytes: 100000000,
+              speed: 5242880,
+              eta: 125,
+            ),
+          ],
+        );
 
-      // Colors are asserted against theme roles, not literal hexes, so the
-      // dark-mode palette stays covered by the same fidelity checks.
-      final scheme =
-          Theme.of(tester.element(find.byType(HomeScreen))).colorScheme;
+        // Colors are asserted against theme roles, not literal hexes, so the
+        // dark-mode palette stays covered by the same fidelity checks.
+        final scheme = Theme.of(
+          tester.element(find.byType(HomeScreen)),
+        ).colorScheme;
 
-      // Verify tactile progress groove container
-      final progressFinder = find.byType(LinearProgressIndicator);
-      expect(progressFinder, findsOneWidget);
-      final lpi = tester.widget<LinearProgressIndicator>(progressFinder);
-      expect(
-        (lpi.valueColor as AlwaysStoppedAnimation<Color>).value,
-        scheme.primary,
-      );
-      expect(lpi.backgroundColor, scheme.surfaceContainerHighest);
-      expect(lpi.borderRadius, BorderRadius.circular(2.5));
+        final progressFinder = find.byType(LinearProgressIndicator);
+        expect(progressFinder, findsOneWidget);
+        final indicator = tester.widget<LinearProgressIndicator>(
+          progressFinder,
+        );
+        expect(indicator.minHeight, 5);
+        expect(indicator.backgroundColor, scheme.surfaceContainer);
+        expect(indicator.value, closeTo(0.45, 0.01));
 
-      final containerFinder = find.ancestor(
-        of: progressFinder,
-        matching: find.byType(Container),
-      ).first;
-      final container = tester.widget<Container>(containerFinder);
-      expect(container.constraints?.maxHeight, 5.0);
-      final decoration = container.decoration as BoxDecoration;
-      expect(decoration.color, scheme.surfaceContainerHighest);
-      expect(decoration.borderRadius, BorderRadius.circular(2.5));
-      expect(decoration.border?.top.color, scheme.outlineVariant);
-      expect(decoration.border?.top.width, 0.5);
-
-      // Verify telemetry row 1
-      expect(find.text('43 MB / 95 MB'), findsOneWidget);
-      final pctFinder = find.text('45%');
-      expect(pctFinder, findsOneWidget);
-      final pctText = tester.widget<Text>(pctFinder);
-      expect(pctText.style?.color, scheme.primary);
-      expect(pctText.style?.fontFamily, 'IosevkaCharonMono');
-      expect(pctText.style?.fontWeight, FontWeight.bold);
-      expect(pctText.style?.fontFeatures?.any((f) => f.feature == 'tnum'), isTrue);
-
-      // Verify telemetry row 2
-      final speedFinder = find.text('↓ 5.0 MB/s');
-      expect(speedFinder, findsOneWidget);
-      final speedText = tester.widget<Text>(speedFinder);
-      expect(speedText.style?.color, scheme.primary);
-      expect(speedText.style?.fontFamily, 'IosevkaCharonMono');
-      expect(speedText.style?.fontWeight, FontWeight.bold);
-      expect(speedText.style?.fontFeatures?.any((f) => f.feature == 'tnum'), isTrue);
-
-      final etaFinder = find.text('ETA 02:05');
-      expect(etaFinder, findsOneWidget);
-      final etaText = tester.widget<Text>(etaFinder);
-      expect(etaText.style?.color, scheme.onSurfaceVariant);
-      expect(etaText.style?.fontFamily, 'IosevkaCharonMono');
-      expect(etaText.style?.fontFeatures?.any((f) => f.feature == 'tnum'), isTrue);
-    });
+        for (final label in [
+          '42.9 MB / 95.4 MB',
+          '45%',
+          '5.0 MB/s',
+          '2m 5s left',
+        ]) {
+          final metric = tester.widget<Text>(find.text(label));
+          expect(metric.style?.fontFamily, 'JetBrainsMonoNL');
+          expect(
+            metric.style?.fontFeatures?.any((f) => f.feature == 'tnum'),
+            isTrue,
+          );
+        }
+        expect(find.text('View logs'), findsOneWidget);
+      },
+    );
 
     testWidgets('Grab button uses primary signal color', (tester) async {
       SharedPreferences.setMockInitialValues({'onboardingCompleted': true});
       final prefs = await SharedPreferences.getInstance();
       await _pumpHome(tester, prefs, MockEngineService());
 
-      final scheme =
-          Theme.of(tester.element(find.byType(HomeScreen))).colorScheme;
+      final scheme = Theme.of(
+        tester.element(find.byType(HomeScreen)),
+      ).colorScheme;
       final buttonFinder = find.byWidgetPredicate(
         (w) => w is Material && w.color == scheme.primary,
       );

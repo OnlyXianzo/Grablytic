@@ -28,9 +28,50 @@ private const val KEY_SUPPORTED = "supported"
 private const val KEY_TYPE = "type"
 private const val KEY_VARIANT = "variant"
 private const val KEY_FINISHED = "finished"
+private const val DOWNLOAD_COMPLETE_CHANNEL = "download_complete"
+private const val BIN_NODE = "node"
+private const val BIN_DENO = "deno"
+private const val BIN_FFMPEG = "ffmpeg"
+private const val EMPTY_JSON = "{}"
+private const val ENGINE_LOG_TAG = "GrablyticEngine"
+private const val KEY_CACHE_DIR = "cache_dir"
+private const val KEY_CONFIG = "config"
+private const val KEY_URL = "url"
+private const val ENGINE_MODULE = "grablytic_engine"
+private const val KEY_ERROR_MESSAGE = "error_message"
+private const val KEY_DOWNLOAD_ID = "download_id"
+private const val KEY_PAUSED = "paused"
+private const val KEY_CANCELLED = "cancelled"
+private const val METHOD_DOWNLOAD_CANCEL = "download/cancel"
+private const val METHOD_DOWNLOAD_PAUSE = "download/pause"
 private const val ERR_ENGINE_UNAVAILABLE = "ERROR_ENGINE_UNAVAILABLE"
 private const val MSG_ENGINE_NOT_READY = "Engine is not ready"
 private const val MSG_PERMISSION_DENIED = "permission denied"
+private const val LOG_SUFFIX = ".log"
+private const val ACTIVITY_LEGACY = "com.theonly.grablytic.MainActivity_Legacy"
+private const val ACTIVITY_DARK = "com.theonly.grablytic.MainActivity_Dark"
+private const val ACTIVITY_LIGHT = "com.theonly.grablytic.MainActivity_Light"
+private const val ACTIVITY_MAIN = "com.theonly.grablytic.MainActivity"
+private const val KEY_LEGACY = "legacy"
+private const val KEY_DARK = "dark"
+private const val KEY_LIGHT = "light"
+private const val KEY_INTERVAL_MINUTES = "interval_minutes"
+private const val KEY_ENABLED = "enabled"
+private const val ERR_RESUME_FAILED = "ERROR_RESUME_FAILED"
+private const val PACKAGE_LOG_TAG = "BinaryPackages"
+private const val KEY_PATH = "path"
+private const val ERR_OPEN_FAILED = "open failed"
+private const val ERR_NO_HANDLER = "no handler"
+private const val NOTIFICATION_LOG_TAG = "GrablyticNotif"
+private const val DOWNLOAD_COMPLETE_TITLE = "Download complete"
+private const val KEY_TITLE = "title"
+private const val MIME_ANY = "*/*"
+private const val MIME_TEXT = "text/plain"
+private const val MIME_MP4 = "video/mp4"
+private const val MIME_3GPP = "video/3gpp"
+private const val MIME_AUDIO_MP4 = "audio/mp4"
+private const val MIME_OGG = "audio/ogg"
+private const val MIME_JPEG = "image/jpeg"
 
 /**
  * Hard cap on [MainActivity.activeCallbacks].
@@ -163,7 +204,7 @@ open class MainActivity : FlutterActivity() {
 
         // Terminals missed per detach gap (mirrors the engine queue vocabulary).
         private const val MAX_UNDELIVERED_TERMINALS = 50
-        private val TERMINAL_EVENTS = setOf(KEY_FINISHED, KEY_ERROR, "cancelled")
+        private val TERMINAL_EVENTS = setOf(KEY_FINISHED, KEY_ERROR, KEY_CANCELLED, KEY_PAUSED)
 
         val activeCallbacks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
@@ -254,10 +295,10 @@ open class MainActivity : FlutterActivity() {
         fun reportTerminalTimeout(id: String) {
             val eventJson = org.json.JSONObject().apply {
                 put(KEY_TYPE, KEY_EVENT)
-                put("download_id", id)
+                put(KEY_DOWNLOAD_ID, id)
                 put(KEY_EVENT, KEY_ERROR)
                 put("error_type", "ERROR_TIMEOUT")
-                put("error_message", "Download paused: background execution limit reached. Re-open app to resume.")
+                put(KEY_ERROR_MESSAGE, "Download paused: background execution limit reached. Re-open app to resume.")
                 put("suggests_vpn", false)
             }.toString()
 
@@ -350,19 +391,44 @@ open class MainActivity : FlutterActivity() {
             }
         }
 
-        private val MEDIA_EXTS = setOf(
-            "mkv", "mp4", "webm", "m4v", "mov", "avi", "3gp", "3g2", "ts", "mts",
-            "mpg", "mpeg", "m4a", "mp3", "opus", "ogg", "oga", "weba", "wav",
-            "aac", "m4b", "aiff", "aif", "flac",
+        private val MEDIA_MIME_TYPES = mapOf(
+            "mp4" to MIME_MP4,
+            "m4v" to MIME_MP4,
+            "mov" to MIME_MP4,
+            "mkv" to "video/x-matroska",
+            "webm" to "video/webm",
+            "avi" to "video/x-msvideo",
+            "3gp" to MIME_3GPP,
+            "3g2" to MIME_3GPP,
+            "mp3" to "audio/mpeg",
+            "m4a" to MIME_AUDIO_MP4,
+            "m4b" to MIME_AUDIO_MP4,
+            "opus" to MIME_OGG,
+            "ogg" to MIME_OGG,
+            "oga" to MIME_OGG,
+            "weba" to "audio/webm",
+            "wav" to "audio/wav",
+            "flac" to "audio/flac",
+            "aac" to "audio/aac",
         )
-        private val THUMB_EXTS = setOf("jpg", "jpeg", "png", "webp")
+        private val THUMB_MIME_TYPES = mapOf(
+            "jpg" to MIME_JPEG,
+            "jpeg" to MIME_JPEG,
+            "png" to "image/png",
+            "webp" to "image/webp",
+        )
+        private val MEDIA_EXTS = MEDIA_MIME_TYPES.keys + setOf("ts", "mts", "mpg", "mpeg", "aiff", "aif")
+        private val THUMB_EXTS = THUMB_MIME_TYPES.keys
     }
+
+    private fun appPackageUri(): android.net.Uri =
+        android.net.Uri.fromParts("package", packageName, null)
 
     private fun handleSendText(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
             Intent.ACTION_SEND -> {
-                if (intent.type == "text/plain") {
+                if (intent.type == MIME_TEXT) {
                     val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
                     // SEC-03: cap inbound share text — a multi-MB EXTRA_TEXT from a
                     // malicious app would otherwise ride into regex + UI state.
@@ -407,7 +473,7 @@ open class MainActivity : FlutterActivity() {
         // one Dart handling (the old Dart code enqueued the push payload AND
         // drained the same URL → double "choose quality" sheet).
         scope.launch(Dispatchers.Main) {
-            methodChannel?.invokeMethod("intent/shared_url", mapOf("url" to url))
+            methodChannel?.invokeMethod("intent/shared_url", mapOf(KEY_URL to url))
         }
     }
 
@@ -494,18 +560,18 @@ open class MainActivity : FlutterActivity() {
             Python.getInstance().also { py = it }
         } catch (e: Exception) {
             pyStartFailed = true
-            android.util.Log.e("GrablyticEngine", "Python.start failed: ${e.message}")
+            android.util.Log.e(ENGINE_LOG_TAG, "Python.start failed: ${e.message}")
             null
         }
     }
 
     private fun pyJson(obj: PyObject): String {
-        val python = py ?: return "{}"
+        val python = py ?: return EMPTY_JSON
         return try {
             val jsonMod = python.getModule("json")
             jsonMod.callAttr("dumps", obj).toString()
         } catch (_: Exception) {
-            "{}"
+            EMPTY_JSON
         }
     }
 
@@ -517,11 +583,11 @@ open class MainActivity : FlutterActivity() {
      * (recursive, null-safe) and Python coerces it back via coerce_config().
      */
     private fun configJson(config: Map<String, Any>?): String {
-        if (config == null) return "{}"
+        if (config == null) return EMPTY_JSON
         return try {
             org.json.JSONObject(config as Map<*, *>).toString()
         } catch (_: Exception) {
-            "{}"
+            EMPTY_JSON
         }
     }
 
@@ -532,68 +598,90 @@ open class MainActivity : FlutterActivity() {
     ) : EngineEventListener {
         private var noSinkWarned = false
 
-        override fun onEvent(eventJson: String) {
-            val terminalId = try {
-                val o = org.json.JSONObject(eventJson)
-                if (o.optString(KEY_TYPE) == KEY_EVENT && o.optString(KEY_EVENT) in TERMINAL_EVENTS) {
-                    o.optString("download_id").takeIf { it.isNotEmpty() }
-                } else {
-                    null
+        private fun updateTerminalNotification(id: String, event: org.json.JSONObject) {
+            when (event.optString(KEY_EVENT)) {
+                KEY_FINISHED -> {
+                    DownloadService.finished(appContext, id)
+                    scanFileExact(appContext, event.optString("file_path", null))
+                    scanRecentMedia(appContext, outDir)
                 }
-            } catch (_: Exception) { null }
+                KEY_ERROR -> DownloadService.failed(
+                    appContext,
+                    id,
+                    event.optString(KEY_ERROR_MESSAGE, null).takeIf { it.isNotEmpty() },
+                )
+                KEY_PAUSED -> DownloadService.done(appContext, id)
+                KEY_CANCELLED -> DownloadService.done(appContext, id, true)
+            }
+        }
 
+        private fun parseDownloadEvent(eventJson: String): org.json.JSONObject? =
             try {
-                val obj = org.json.JSONObject(eventJson)
-                if (obj.optString(KEY_TYPE) == KEY_EVENT) {
-                    val id = obj.optString("download_id")
-                    if (id.isNotEmpty()) {
-                        when (obj.optString(KEY_EVENT)) {
-                            "downloading" -> {
-                                val dl = obj.optLong("downloaded_bytes", 0)
-                                val total = obj.optLong("total_bytes", 0)
-                                val speed = obj.optLong("speed", 0)
-                                val pct = if (total > 0) ((dl * 100) / total).toInt().coerceIn(0, 99) else -1
-                                DownloadService.update(appContext, id, pct, speedBps = speed, downloadedBytes = dl, totalBytes = total)
-                            }
-                            "postprocessing" -> {
-                                DownloadService.updateStage(appContext, id, obj.optString("stage_label", "Processing..."))
-                            }
-                            KEY_FINISHED, KEY_ERROR, "cancelled" -> {
-                                activeCallbacks.remove(id)
-                                when (obj.optString(KEY_EVENT)) {
-                                    KEY_FINISHED -> {
-                                        DownloadService.finished(appContext, id)
-                                        scanFileExact(appContext, obj.optString("file_path", null))
-                                        scanRecentMedia(appContext, outDir)
-                                    }
-                                    KEY_ERROR -> DownloadService.failed(appContext, id, obj.optString("error_message", null).takeIf { it.isNotEmpty() })
-                                    else -> DownloadService.done(appContext, id, true)
-                                }
-                            }
-                        }
+                org.json.JSONObject(eventJson).takeIf {
+                    it.optString(KEY_TYPE) == KEY_EVENT && it.optString(KEY_DOWNLOAD_ID).isNotEmpty()
+                }
+            } catch (_: Exception) {
+                null
+            }
+
+        private fun updateDownloadNotification(id: String, event: org.json.JSONObject) {
+            try {
+                when (event.optString(KEY_EVENT)) {
+                    "downloading" -> {
+                        val downloaded = event.optLong("downloaded_bytes", 0)
+                        val total = event.optLong("total_bytes", 0)
+                        val speed = event.optLong("speed", 0)
+                        val percent = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 99) else -1
+                        DownloadService.update(
+                            appContext,
+                            id,
+                            percent,
+                            speedBps = speed,
+                            downloadedBytes = downloaded,
+                            totalBytes = total,
+                        )
+                    }
+                    "postprocessing" -> {
+                        DownloadService.updateStage(appContext, id, event.optString("stage_label", "Processing..."))
+                    }
+                    in TERMINAL_EVENTS -> {
+                        activeCallbacks.remove(id)
+                        updateTerminalNotification(id, event)
                     }
                 }
             } catch (_: Exception) {}
+        }
 
-            if (terminalId != null) {
-                // 1. Buffer synchronously FIRST: guarantees survival across any destroy/cancel
-                bufferTerminal(terminalId, eventJson)
-                // 2. Dispatch flush to Main thread via Handler
+        private fun deliverLiveEvent(eventJson: String) {
+            if (currentEventSinks().isNotEmpty()) {
+                mainHandler.post {
+                    for (sink in currentEventSinks()) {
+                        try { sink.success(eventJson) } catch (_: Exception) {}
+                    }
+                }
+            } else if (!noSinkWarned) {
+                noSinkWarned = true
+                android.util.Log.w(ENGINE_LOG_TAG, "EventChannel sink null — Flutter is not listening")
+            }
+        }
+
+        override fun onEvent(eventJson: String) {
+            val event = parseDownloadEvent(eventJson)
+            if (event == null) {
+                deliverLiveEvent(eventJson)
+                return
+            }
+
+            val id = event.optString(KEY_DOWNLOAD_ID)
+            updateDownloadNotification(id, event)
+            if (event.optString(KEY_EVENT) in TERMINAL_EVENTS) {
+                // Buffer before posting so terminal events survive Activity detach.
+                bufferTerminal(id, eventJson)
                 mainHandler.post {
                     currentEventSinks().forEach { flushTerminals(it) }
                 }
             } else {
-                val sinks = currentEventSinks()
-                if (sinks.isNotEmpty()) {
-                    mainHandler.post {
-                        for (sink in currentEventSinks()) {
-                            try { sink.success(eventJson) } catch (_: Exception) {}
-                        }
-                    }
-                } else if (!noSinkWarned) {
-                    noSinkWarned = true
-                    android.util.Log.w("GrablyticEngine", "EventChannel sink null — Flutter is not listening")
-                }
+                deliverLiveEvent(eventJson)
             }
         }
     }
@@ -615,15 +703,15 @@ open class MainActivity : FlutterActivity() {
                     result.success(mapOf(KEY_SUCCESS to true))
                 }
                 "notification/show_error" -> {
-                    val downloadId = call.argument<String>("download_id") ?: "err_${System.currentTimeMillis()}"
-                    val title = call.argument<String>("title") ?: "Download failed"
+                    val downloadId = call.argument<String>(KEY_DOWNLOAD_ID) ?: "err_${System.currentTimeMillis()}"
+                    val title = call.argument<String>(KEY_TITLE) ?: "Download failed"
                     val error = call.argument<String>(KEY_ERROR) ?: "Extraction or download failed"
                     DownloadService.failed(applicationContext, downloadId, "$title: $error")
                     result.success(mapOf(KEY_SUCCESS to true))
                 }
                 "notification/show_success" -> {
-                    val downloadId = call.argument<String>("download_id") ?: "ok_${System.currentTimeMillis()}"
-                    val title = call.argument<String>("title") ?: "Download complete"
+                    val downloadId = call.argument<String>(KEY_DOWNLOAD_ID) ?: "ok_${System.currentTimeMillis()}"
+                    val title = call.argument<String>(KEY_TITLE) ?: DOWNLOAD_COMPLETE_TITLE
                     val message = call.argument<String>("message") ?: title
                     // Gate on runtime permission (Android 13+) — matches NotificationManagerCompat.areNotificationsEnabled
                     // contract. Prevents SecurityException and silent drop (caught below as fallback).
@@ -636,11 +724,11 @@ open class MainActivity : FlutterActivity() {
                         if (mgr != null) {
                             // Ensure channel exists (mirrors DownloadService.ensureChannel)
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                                if (mgr.getNotificationChannel("download_complete") == null) {
+                                if (mgr.getNotificationChannel(DOWNLOAD_COMPLETE_CHANNEL) == null) {
                                     mgr.createNotificationChannel(
                                         android.app.NotificationChannel(
-                                            "download_complete",
-                                            "Download complete",
+                                            DOWNLOAD_COMPLETE_CHANNEL,
+                                            DOWNLOAD_COMPLETE_TITLE,
                                             android.app.NotificationManager.IMPORTANCE_HIGH,
                                         ).apply { description = "Alerts when a download finishes" },
                                     )
@@ -656,7 +744,7 @@ open class MainActivity : FlutterActivity() {
                                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
                                 )
                             } catch (_: Exception) { null }
-                            val notif = androidx.core.app.NotificationCompat.Builder(applicationContext, "download_complete")
+                            val notif = androidx.core.app.NotificationCompat.Builder(applicationContext, DOWNLOAD_COMPLETE_CHANNEL)
                                 .setContentTitle(title)
                                 .setContentText(message)
                                 .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(message))
@@ -669,13 +757,13 @@ open class MainActivity : FlutterActivity() {
                             try {
                                 mgr.notify(downloadId.hashCode(), notif)
                             } catch (e: SecurityException) {
-                                android.util.Log.w("GrablyticNotif", "POST_NOTIFICATIONS denied for success: ${e.message}")
+                                android.util.Log.w(NOTIFICATION_LOG_TAG, "POST_NOTIFICATIONS denied for success: ${e.message}")
                                 result.success(mapOf(KEY_SUCCESS to false, KEY_GRANTED to false, KEY_ERROR to (e.message ?: MSG_PERMISSION_DENIED))) // skipcq: KT-W1042
                                 return@setMethodCallHandler
                             }
                         }
                     } catch (e: SecurityException) {
-                        android.util.Log.w("GrablyticNotif", "POST_NOTIFICATIONS denied: ${e.message}")
+                        android.util.Log.w(NOTIFICATION_LOG_TAG, "POST_NOTIFICATIONS denied: ${e.message}")
                         result.success(mapOf(KEY_SUCCESS to false, KEY_GRANTED to false, KEY_ERROR to (e.message ?: MSG_PERMISSION_DENIED))) // skipcq: KT-W1042
                         return@setMethodCallHandler
                     }
@@ -684,7 +772,7 @@ open class MainActivity : FlutterActivity() {
                 "intent/get_shared" -> {
                     // Pops one URL per call (null when empty) so the Dart
                     // drain loop collects every queued share, in order.
-                    result.success(mapOf("url" to sharedUrls.poll()))
+                    result.success(mapOf(KEY_URL to sharedUrls.poll()))
                 }
                 // Open a URL with the system resolver (ACTION_VIEW): if an
                 // app registered for the host (e.g. the GitHub app for
@@ -694,7 +782,7 @@ open class MainActivity : FlutterActivity() {
                 // null for undeclared intents, so never gate on it — just
                 // startActivity and catch ActivityNotFoundException.
                 "intent/open_url" -> {
-                    val url = call.argument<String>("url")
+                    val url = call.argument<String>(KEY_URL)
                     try {
                         val uri = android.net.Uri.parse(url)
                         val scheme = uri?.scheme?.lowercase()
@@ -708,17 +796,17 @@ open class MainActivity : FlutterActivity() {
                                 startActivity(view)
                                 result.success(mapOf(KEY_SUCCESS to true))
                             } catch (e: android.content.ActivityNotFoundException) {
-                                result.success(mapOf(KEY_SUCCESS to false, KEY_ERROR to "no handler"))
+                                result.success(mapOf(KEY_SUCCESS to false, KEY_ERROR to ERR_NO_HANDLER))
                             }
                         }
                     } catch (e: Exception) {
-                        result.success(mapOf(KEY_SUCCESS to false, KEY_ERROR to (e.message ?: "open failed")))
+                        result.success(mapOf(KEY_SUCCESS to false, KEY_ERROR to (e.message ?: ERR_OPEN_FAILED)))
                     }
                 }
                 // Open a downloaded media file in the system player via
                 // FileProvider (file:// URIs are blocked on API 24+).
                 "intent/open_file" -> {
-                    val path = call.argument<String>("path")
+                    val path = call.argument<String>(KEY_PATH)
                     try {
                         if (path.isNullOrEmpty()) {
                             result.success(mapOf(KEY_SUCCESS to false, KEY_ERROR to "missing path"))
@@ -754,12 +842,12 @@ open class MainActivity : FlutterActivity() {
                                     startActivity(view)
                                     result.success(mapOf(KEY_SUCCESS to true))
                                 } catch (e: android.content.ActivityNotFoundException) {
-                                    result.success(mapOf(KEY_SUCCESS to false, KEY_ERROR to "no handler"))
+                                    result.success(mapOf(KEY_SUCCESS to false, KEY_ERROR to ERR_NO_HANDLER))
                                 }
                             }
                         }
                     } catch (e: Exception) {
-                        result.success(mapOf(KEY_SUCCESS to false, KEY_ERROR to (e.message ?: "open failed")))
+                        result.success(mapOf(KEY_SUCCESS to false, KEY_ERROR to (e.message ?: ERR_OPEN_FAILED)))
                     }
                 }
                 "paths/set" -> {
@@ -767,7 +855,7 @@ open class MainActivity : FlutterActivity() {
                     val outputDir = call.argument<String>("output_dir")
                     this.outputDir = outputDir
                     val dartFfmpegPath = call.argument<String>("ffmpeg_path")
-                    val cacheDir = call.argument<String>("cache_dir")
+                    val cacheDir = call.argument<String>(KEY_CACHE_DIR)
                     val cookiesPath = call.argument<String>("cookies_path")
                     this.aria2cPath = call.argument<String>("aria2c_path")
                     val dartDenoPath = call.argument<String>("deno_path")
@@ -789,21 +877,21 @@ open class MainActivity : FlutterActivity() {
                             emptyMap()
                         }
                         val allLdDirs = listOfNotNull(
-                            bins["ffmpeg"]?.ldLibDir,
-                            bins["deno"]?.ldLibDir,
-                            bins["node"]?.ldLibDir,
+                            bins[BIN_FFMPEG]?.ldLibDir,
+                            bins[BIN_DENO]?.ldLibDir,
+                            bins[BIN_NODE]?.ldLibDir,
                             applicationContext.applicationInfo.nativeLibraryDir,
                         ).distinct()
                         val binStatuses = BinaryPackageManager.status(bins, allLdDirs).associateBy { it.name }
                         for (s in binStatuses.values) {
                             android.util.Log.i(
-                                "BinaryPackages",
+                                PACKAGE_LOG_TAG,
                                 "${s.name}: ok=${s.ok} version=${s.version} ${s.detail}",
                             )
                         }
-                        val ffmpegBin = bins["ffmpeg"]?.takeIf { binStatuses["ffmpeg"]?.ok == true }
-                        val denoBin = bins["deno"]?.takeIf { binStatuses["deno"]?.ok == true }
-                        val nodeBin = bins["node"]?.takeIf { binStatuses["node"]?.ok == true }
+                        val ffmpegBin = bins[BIN_FFMPEG]?.takeIf { binStatuses[BIN_FFMPEG]?.ok == true }
+                        val denoBin = bins[BIN_DENO]?.takeIf { binStatuses[BIN_DENO]?.ok == true }
+                        val nodeBin = bins[BIN_NODE]?.takeIf { binStatuses[BIN_NODE]?.ok == true }
                         ffmpegPath = ffmpegBin?.executable ?: dartFfmpegPath
                         val ffmpegLdPath = allLdDirs.joinToString(":").takeIf { it.isNotEmpty() }
                         val resolvedNodePath = nodeBin?.executable
@@ -817,7 +905,7 @@ open class MainActivity : FlutterActivity() {
                             // instead of surfacing minutes later as a
                             // generic engine exec failure.
                             android.util.Log.w(
-                                "BinaryPackages",
+                                PACKAGE_LOG_TAG,
                                 "no working JS runtime (deno/node absent or probe-failed); " +
                                     "YouTube EJS challenges cannot run on this device",
                             )
@@ -832,7 +920,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             // The engine FAILS CLOSED on a non-absolute
                             // root (it is the trust anchor for every
                             // derived path). The old code threw that
@@ -859,7 +947,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val bootstrapResult = engine.callAttr("bootstrap")
 
                             // Force executable flag on freshly downloaded binaries
@@ -886,9 +974,9 @@ open class MainActivity : FlutterActivity() {
                     }
                 }
                 "download/start" -> {
-                    val url = call.argument<String>("url")
-                    val downloadId = call.argument<String>("download_id")
-                    val config = call.argument<Map<String, Any>>("config")
+                    val url = call.argument<String>(KEY_URL)
+                    val downloadId = call.argument<String>(KEY_DOWNLOAD_ID)
+                    val config = call.argument<Map<String, Any>>(KEY_CONFIG)
                     val networkType = call.argument<String>("network_type")
 
                     val showAlert = try {
@@ -913,7 +1001,7 @@ open class MainActivity : FlutterActivity() {
                             showAlert,
                         )
                     } catch (e: Exception) {
-                        android.util.Log.w("GrablyticEngine", "DownloadService.start failed: ${e.message}")
+                        android.util.Log.w(ENGINE_LOG_TAG, "DownloadService.start failed: ${e.message}")
                     }
 
                     // Keep-alive: check POST_NOTIFICATIONS on Main thread while foreground
@@ -940,7 +1028,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
 
                             val eventCallback = ProcessEngineEventListener(applicationContext, outputDir)
                             val ownedId = downloadId
@@ -974,7 +1062,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val cleared = engine.callAttr("clear_download_archive")
                             val jsonStr = pyJson(cleared)
                             replySuccess(result, jsonStr)
@@ -995,7 +1083,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val status = engine.callAttr("get_queue_status")
                             val jsonStr = pyJson(status)
                             replySuccess(result, jsonStr)
@@ -1017,7 +1105,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val updated = engine.callAttr("set_max_concurrent", maxConcurrent)
                             val jsonStr = pyJson(updated)
                             replySuccess(result, jsonStr)
@@ -1026,8 +1114,9 @@ open class MainActivity : FlutterActivity() {
                         }
                     }
                 }
-                "download/cancel" -> {
-                    val downloadId = call.argument<String>("download_id")
+                METHOD_DOWNLOAD_PAUSE, METHOD_DOWNLOAD_CANCEL -> {
+                    val pause = call.method == METHOD_DOWNLOAD_PAUSE
+                    val downloadId = call.argument<String>(KEY_DOWNLOAD_ID)
                     scope.launch(Dispatchers.IO) {
                         try {
                             val python = ensurePython() ?: run {
@@ -1039,18 +1128,19 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
-                            val cancelResult = engine.callAttr("cancel_download", downloadId)
+                            val engine = python.getModule(ENGINE_MODULE)
+                            val function = if (pause) "pause_download" else "cancel_download"
+                            val cancelResult = engine.callAttr(function, downloadId)
                             val jsonStr = pyJson(cancelResult)
                             replySuccess(result, jsonStr)
                         } catch (e: Exception) {
-                            replyError(result, "ERROR_CANCEL_FAILED", e.message, null)
+                            replyError(result, if (pause) "ERROR_PAUSE_FAILED" else "ERROR_CANCEL_FAILED", e.message, null)
                         }
                     }
                 }
                 "formats/get" -> {
-                    val url = call.argument<String>("url")
-                    val config = call.argument<Map<String, Any>>("config")
+                    val url = call.argument<String>(KEY_URL)
+                    val config = call.argument<Map<String, Any>>(KEY_CONFIG)
                     scope.launch(Dispatchers.IO) {
                         try {
                             val python = ensurePython() ?: run {
@@ -1062,7 +1152,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val formatsResult = engine.callAttr("get_formats", url, configJson(config))
                             val jsonStr = pyJson(formatsResult)
                             replySuccess(result, jsonStr)
@@ -1072,8 +1162,8 @@ open class MainActivity : FlutterActivity() {
                     }
                 }
                 "playlist/info" -> {
-                    val url = call.argument<String>("url")
-                    val config = call.argument<Map<String, Any>>("config")
+                    val url = call.argument<String>(KEY_URL)
+                    val config = call.argument<Map<String, Any>>(KEY_CONFIG)
                     scope.launch(Dispatchers.IO) {
                         try {
                             val python = ensurePython() ?: run {
@@ -1085,7 +1175,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val playlistResult = engine.callAttr("get_playlist_info", url, configJson(config))
                             val jsonStr = pyJson(playlistResult)
                             replySuccess(result, jsonStr)
@@ -1098,7 +1188,7 @@ open class MainActivity : FlutterActivity() {
                     val query = call.argument<String>("query") ?: ""
                     val site = call.argument<String>("site") ?: "youtube"
                     val limit = call.argument<Int>("limit") ?: 20
-                    val config = call.argument<Map<String, Any>>("config")
+                    val config = call.argument<Map<String, Any>>(KEY_CONFIG)
                     scope.launch(Dispatchers.IO) {
                         try {
                             val python = ensurePython() ?: run {
@@ -1110,7 +1200,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val searchResult = engine.callAttr("search_query", query, site, limit, configJson(config))
                             val jsonStr = pyJson(searchResult)
                             replySuccess(result, jsonStr)
@@ -1120,7 +1210,7 @@ open class MainActivity : FlutterActivity() {
                     }
                 }
                 "resume/scan" -> {
-                    val cacheDir = call.argument<String>("cache_dir")
+                    val cacheDir = call.argument<String>(KEY_CACHE_DIR)
                     scope.launch(Dispatchers.IO) {
                         try {
                             val python = ensurePython() ?: run {
@@ -1132,17 +1222,17 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val resumeResult = engine.callAttr("scan_resume_candidates", cacheDir)
                             val jsonStr = pyJson(resumeResult)
                             replySuccess(result, jsonStr)
                         } catch (e: Exception) {
-                            replyError(result, "ERROR_RESUME_FAILED", e.message, null)
+                            replyError(result, ERR_RESUME_FAILED, e.message, null)
                         }
                     }
                 }
                 "resume/report" -> {
-                    val cacheDir = call.argument<String>("cache_dir")
+                    val cacheDir = call.argument<String>(KEY_CACHE_DIR)
                     val filepath = call.argument<String>("filepath")
                     val success = call.argument<Boolean>(KEY_SUCCESS) ?: false
                     scope.launch(Dispatchers.IO) {
@@ -1156,7 +1246,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val reportResult = engine.callAttr(
                                 "report_resume_attempt",
                                 cacheDir,
@@ -1166,7 +1256,7 @@ open class MainActivity : FlutterActivity() {
                             val jsonStr = pyJson(reportResult)
                             replySuccess(result, jsonStr)
                         } catch (e: Exception) {
-                            replyError(result, "ERROR_RESUME_FAILED", e.message, null)
+                            replyError(result, ERR_RESUME_FAILED, e.message, null)
                         }
                     }
                 }
@@ -1198,7 +1288,7 @@ open class MainActivity : FlutterActivity() {
                     try {
                         val intent = Intent(
                             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                            android.net.Uri.parse("package:$packageName"),
+                            appPackageUri(),
                         )
                         startActivity(intent)
                         launched = true
@@ -1227,7 +1317,7 @@ open class MainActivity : FlutterActivity() {
                         } else {
                             Intent(
                                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                android.net.Uri.parse("package:$packageName"),
+                                appPackageUri(),
                             )
                         }
                         startActivity(intent)
@@ -1237,7 +1327,7 @@ open class MainActivity : FlutterActivity() {
                             startActivity(
                                 Intent(
                                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    android.net.Uri.parse("package:$packageName"),
+                                    appPackageUri(),
                                 ),
                             )
                             launched = true
@@ -1275,7 +1365,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val updateResult = engine.callAttr("update_check")
                             val jsonStr = pyJson(updateResult)
                             replySuccess(result, jsonStr)
@@ -1297,7 +1387,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val channelResult = engine.callAttr("set_update_channel", channel)
                             val jsonStr = pyJson(channelResult)
                             replySuccess(result, jsonStr)
@@ -1321,14 +1411,14 @@ open class MainActivity : FlutterActivity() {
                             // DEBUG batch in logger.py) — without both, the
                             // copy can miss the newest bytes.
                             try {
-                                val engine = py?.getModule("grablytic_engine")
+                                val engine = py?.getModule(ENGINE_MODULE)
                                 engine?.callAttr("persistent_flush")
                                 engine?.callAttr("flush_log_sinks")
                             } catch (_: Exception) {
                             }
                             val dest = exportFileToDownloads(File(sourcePath), displayName)
                             withContext(Dispatchers.Main) {
-                                result.success(mapOf(KEY_SUCCESS to true, "path" to dest))
+                                result.success(mapOf(KEY_SUCCESS to true, KEY_PATH to dest))
                             }
                         } catch (e: Exception) {
                             withContext(Dispatchers.Main) {
@@ -1338,8 +1428,8 @@ open class MainActivity : FlutterActivity() {
                     }
                 }
                 "schedule/sync" -> {
-                    val enabled = call.argument<Boolean>("enabled") ?: false
-                    val intervalMinutes = (call.argument<Int>("interval_minutes") ?: 60).toLong().coerceAtLeast(15L)
+                    val enabled = call.argument<Boolean>(KEY_ENABLED) ?: false
+                    val intervalMinutes = (call.argument<Int>(KEY_INTERVAL_MINUTES) ?: 60).toLong().coerceAtLeast(15L)
                     val wifiOnly = call.argument<Boolean>("wifi_only") ?: true
                     val requiresCharging = call.argument<Boolean>("requires_charging") ?: false
 
@@ -1353,8 +1443,8 @@ open class MainActivity : FlutterActivity() {
                     result.success(mapOf(KEY_SUCCESS to true))
                 }
                 "queue_reminder/sync" -> {
-                    val enabled = call.argument<Boolean>("enabled") ?: false
-                    val intervalMinutes = (call.argument<Int>("interval_minutes") ?: 180).toLong().coerceAtLeast(15L)
+                    val enabled = call.argument<Boolean>(KEY_ENABLED) ?: false
+                    val intervalMinutes = (call.argument<Int>(KEY_INTERVAL_MINUTES) ?: 180).toLong().coerceAtLeast(15L)
                     QueueReminderWorker.schedule(
                         context = applicationContext,
                         enabled = enabled,
@@ -1367,15 +1457,15 @@ open class MainActivity : FlutterActivity() {
                     try {
                         val pm = packageManager
                         val pkg = packageName
-                        val main = android.content.ComponentName(pkg, "com.theonly.grablytic.MainActivity")
-                        val light = android.content.ComponentName(pkg, "com.theonly.grablytic.MainActivity_Light")
-                        val dark = android.content.ComponentName(pkg, "com.theonly.grablytic.MainActivity_Dark")
-                        val legacy = android.content.ComponentName(pkg, "com.theonly.grablytic.MainActivity_Legacy")
+                        val main = android.content.ComponentName(pkg, ACTIVITY_MAIN)
+                        val light = android.content.ComponentName(pkg, ACTIVITY_LIGHT)
+                        val dark = android.content.ComponentName(pkg, ACTIVITY_DARK)
+                        val legacy = android.content.ComponentName(pkg, ACTIVITY_LEGACY)
                         val all = mapOf(
                             KEY_SYSTEM to main,
-                            "light" to light,
-                            "dark" to dark,
-                            "legacy" to legacy,
+                            KEY_LIGHT to light,
+                            KEY_DARK to dark,
+                            KEY_LEGACY to legacy,
                         )
                         val target = all[variant] ?: main
                         // Enable target first, then disable others (DONT_KILL_APP to avoid process kill)
@@ -1395,10 +1485,10 @@ open class MainActivity : FlutterActivity() {
                         val pm = packageManager
                         val pkg = packageName
                         val states = mapOf(
-                            KEY_SYSTEM to pm.getComponentEnabledSetting(android.content.ComponentName(pkg, "com.theonly.grablytic.MainActivity")),
-                            "light" to pm.getComponentEnabledSetting(android.content.ComponentName(pkg, "com.theonly.grablytic.MainActivity_Light")),
-                            "dark" to pm.getComponentEnabledSetting(android.content.ComponentName(pkg, "com.theonly.grablytic.MainActivity_Dark")),
-                            "legacy" to pm.getComponentEnabledSetting(android.content.ComponentName(pkg, "com.theonly.grablytic.MainActivity_Legacy")),
+                            KEY_SYSTEM to pm.getComponentEnabledSetting(android.content.ComponentName(pkg, ACTIVITY_MAIN)),
+                            KEY_LIGHT to pm.getComponentEnabledSetting(android.content.ComponentName(pkg, ACTIVITY_LIGHT)),
+                            KEY_DARK to pm.getComponentEnabledSetting(android.content.ComponentName(pkg, ACTIVITY_DARK)),
+                            KEY_LEGACY to pm.getComponentEnabledSetting(android.content.ComponentName(pkg, ACTIVITY_LEGACY)),
                         )
                         val enabled = states.entries.firstOrNull { it.value == PackageManager.COMPONENT_ENABLED_STATE_ENABLED }?.key
                             ?: if (states[KEY_SYSTEM] != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) KEY_SYSTEM else KEY_SYSTEM
@@ -1492,30 +1582,13 @@ open class MainActivity : FlutterActivity() {
     private fun mimeTypeForFile(name: String): String {
         val lower = name.lowercase()
         val ext = lower.substringAfterLast('.', "")
-        val mapped = when (ext) {
-            "mp4", "m4v", "mov" -> "video/mp4"
-            "mkv" -> "video/x-matroska"
-            "webm" -> "video/webm"
-            "avi" -> "video/x-msvideo"
-            "3gp", "3g2" -> "video/3gpp"
-            "mp3" -> "audio/mpeg"
-            "m4a", "m4b" -> "audio/mp4"
-            "opus", "ogg", "oga" -> "audio/ogg"
-            "weba" -> "audio/webm"
-            "wav" -> "audio/wav"
-            "flac" -> "audio/flac"
-            "aac" -> "audio/aac"
-            "jpg", "jpeg" -> "image/jpeg"
-            "png" -> "image/png"
-            "webp" -> "image/webp"
-            else -> null
-        }
+        val mapped = MEDIA_MIME_TYPES[ext] ?: THUMB_MIME_TYPES[ext]
         if (mapped != null) return mapped
         return try {
             android.webkit.MimeTypeMap.getSingleton()
-                .getMimeTypeFromExtension(ext) ?: "*/*"
+                .getMimeTypeFromExtension(ext) ?: MIME_ANY
         } catch (_: Exception) {
-            "*/*"
+            MIME_ANY
         }
     }
 
@@ -1540,7 +1613,7 @@ open class MainActivity : FlutterActivity() {
         // colons; ensure .log. Falls back to a spec-shaped name, never blank.
         var safeName = displayName.replace(Regex("[/\\\\:]"), "_").trim()
             .takeIf { it.isNotEmpty() } ?: "grablytic logs - export.log"
-        if (!safeName.endsWith(".log", ignoreCase = true)) safeName += ".log"
+        if (!safeName.endsWith(LOG_SUFFIX, ignoreCase = true)) safeName += LOG_SUFFIX
         val maxBytes = 5 * 1024 * 1024L
         val srcLen = try { src.length() } catch (_: Exception) { 0L }
 
@@ -1555,7 +1628,7 @@ open class MainActivity : FlutterActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, safeName)
-                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, MIME_TEXT)
                 put(
                     android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
                     android.os.Environment.DIRECTORY_DOWNLOADS + "/Grablytic-logs",

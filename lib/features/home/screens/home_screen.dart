@@ -4,12 +4,12 @@ import 'package:path/path.dart' as p;
 
 import 'package:flutter/material.dart';
 
-import '../../../core/widgets/thumb.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/adaptive_logo.dart';
 import '../../../core/engine/engine_start_signal.dart';
 import '../../../core/theme/text_styles.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/grablytic_components.dart';
 import '../../../providers/download_provider.dart';
 import '../../../providers/engine_status_provider.dart';
@@ -26,9 +26,7 @@ import '../../../features/settings/screens/presets_screen.dart';
 import '../../../features/settings/screens/settings_screen.dart';
 import 'batch_import_screen.dart';
 import '../widgets/error_recovery_card.dart';
-import '../widgets/download_log_overlay.dart';
-import '../widgets/download_overflow_menu.dart';
-import '../widgets/download_sparkline.dart';
+import '../widgets/download_card.dart';
 import '../../settings/screens/log_viewer_screen.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/local_analytics.dart';
@@ -53,9 +51,12 @@ class HomeScreen extends ConsumerWidget {
     final sections = ref.watch(downloadSectionsProvider);
     final settings = ref.watch(settingsProvider);
     final preset = ref.watch(presetsProvider).activePreset;
-    final downloadingIds = sections.pendingIds.take(3).toList();
+    final failed = sections.failedIds.toSet();
+    final completed = sections.completedIds.toSet();
+    final downloadingIds = sections.allIds.where(
+      (id) => !completed.contains(id) && !failed.contains(id),
+    );
     final recentIds = sections.completedIds.take(3).toList();
-    final hasAny = sections.allIds.isNotEmpty;
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -76,7 +77,9 @@ class HomeScreen extends ConsumerWidget {
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
+          padding: EdgeInsets.symmetric(
+            horizontal: GrablyticSpacing.pageInset(context),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -90,129 +93,110 @@ class HomeScreen extends ConsumerWidget {
               // Hero section: brand header with editorial typography.
               _HeroSection(colorScheme: colorScheme),
               const SizedBox(height: 18),
-              // Omnibar link parser
-              _UrlInput(
-                colorScheme: colorScheme,
-              ),
-              const SizedBox(height: 12),
-              // Modular 3-tile options row — bound to active preset (not legacy
-              // settings.audioOnly/qualityCeiling) so Audio+Opus presets
-              // render as Audio · OPUS instead of Video · 4K.
-              _OptsRow(
-                colorScheme: colorScheme,
-                audioOnly: preset.audioOnly,
-                qualityCeiling: preset.audioOnly
-                    ? preset.preferredContainer.toUpperCase()
-                    : (preset.qualityCeiling == '4k'
-                        ? '4K'
-                        : preset.qualityCeiling),
-                downloadPath: settings.downloadPath,
-              ),
-              const SizedBox(height: 16),
-              if (downloadingIds.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: SectionLabel('Downloading'),
-                ),
-                const SizedBox(height: 12),
-                ...downloadingIds.expand((id) {
-                  return [
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: RepaintBoundary(
-                        child: _DownloadCardWithError(
-                          id: id,
-                          colorScheme: colorScheme,
-                        ),
-                      ),
-                    ),
-                  ];
-                }),
-              ],
-              const _ResumeScanSection(),
-              const SizedBox(height: 8),
-              // Recent downloads
-              if (recentIds.isNotEmpty) ...[
-                Row(
-                  children: [
-                    const Expanded(
-                      child: SectionLabel('Recent'),
-                    ),
-                    if (onSeeAll != null)
-                      TextButton(
-                        onPressed: onSeeAll,
-                        child: const Text('See all'),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                // Download cards (id-driven: each card subscribes to its own
-                // item; the error tile moved inside _DownloadCard so this
-                // parent never needs item fields and stays tick-silent).
-                ...recentIds.expand((id) {
-                  final tiles = <Widget>[
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: RepaintBoundary(
-                        child: _DownloadCardWithError(
-                          id: id,
-                          colorScheme: colorScheme,
-                        ),
-                      ),
-                    ),
-                  ];
-                  return tiles;
-                }),
-              ] else if (!hasAny) ...[
-                const SizedBox(height: 36),
-                Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final composer = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Semantics(
-                        label: 'No downloads',
-                        child: Container(
-                          width: 76,
-                          height: 76,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: colorScheme.surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: colorScheme.outlineVariant
-                                  .withValues(alpha: 0.5),
-                            ),
-                          ),
-                          child: Icon(
-                            Icons.cloud_download_outlined,
-                            size: 30,
-                            color: colorScheme.outline,
-                          ),
-                        ),
+                      // Omnibar link parser
+                      _UrlInput(colorScheme: colorScheme),
+                      const SizedBox(height: 12),
+                      // Modular 3-tile options row — bound to active preset (not legacy
+                      // settings.audioOnly/qualityCeiling) so Audio+Opus presets
+                      // render as Audio · OPUS instead of Video · 4K.
+                      _OptsRow(
+                        colorScheme: colorScheme,
+                        audioOnly: preset.audioOnly,
+                        qualityCeiling: preset.audioOnly
+                            ? preset.preferredContainer.toUpperCase()
+                            : (preset.qualityCeiling == '4k'
+                                  ? '4K'
+                                  : preset.qualityCeiling),
+                        downloadPath: settings.downloadPath,
                       ),
                       const SizedBox(height: 16),
-                      Text(
-                        'No downloads yet',
-                        textAlign: TextAlign.center,
-                        style: textTheme.bodyLarge?.copyWith(
-                          color: colorScheme.onSurface,
-                          fontWeight: FontWeight.w600,
+                    ],
+                  );
+                  final ledger = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (downloadingIds.isNotEmpty) ...[
+                        const Align(
+                          alignment: Alignment.centerLeft,
+                          child: SectionLabel('Downloading'),
                         ),
-                      ),
+                        const SizedBox(height: 12),
+                        for (final id in downloadingIds)
+                          Padding(
+                            key: ValueKey(id),
+                            padding: const EdgeInsets.only(
+                              bottom: GrablyticSpacing.md,
+                            ),
+                            child: RepaintBoundary(
+                              child: _DownloadCardWithError(id: id),
+                            ),
+                          ),
+                      ],
+                      if (sections.failedIds.isNotEmpty) ...[
+                        const SectionLabel('Needs attention'),
+                        const SizedBox(height: GrablyticSpacing.md),
+                        for (final id in sections.failedIds.take(3))
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              bottom: GrablyticSpacing.md,
+                            ),
+                            child: _DownloadCardWithError(id: id),
+                          ),
+                      ],
+                      const _ResumeScanSection(),
                       const SizedBox(height: 8),
-                      Text(
-                        'Paste a link above to get started',
-                        textAlign: TextAlign.center,
-                        style: textTheme.bodyMedium?.copyWith(
-                          color: colorScheme.outline,
-                        ),
+                      Row(
+                        children: [
+                          const Expanded(child: SectionLabel('Recent')),
+                          if (onSeeAll != null && recentIds.isNotEmpty)
+                            TextButton(
+                              onPressed: onSeeAll,
+                              child: const Text('See all'),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: GrablyticSpacing.md),
+                      if (recentIds.isEmpty)
+                        Text(
+                          'Your saved media appears here.',
+                          style: textTheme.supporting,
+                        )
+                      else
+                        for (final id in recentIds)
+                          RepaintBoundary(
+                            key: ValueKey(id),
+                            child: _DownloadCardWithError(id: id),
+                          ),
+                    ],
+                  );
+                  final wide = constraints.maxWidth >= 720;
+                  final columnWidth =
+                      (constraints.maxWidth - GrablyticSpacing.xxl) / 2;
+                  return Flex(
+                    direction: wide ? Axis.horizontal : Axis.vertical,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: wide ? columnWidth : double.infinity,
+                        child: composer,
+                      ),
+                      SizedBox(
+                        width: wide ? GrablyticSpacing.xxl : 0,
+                        height: wide ? 0 : GrablyticSpacing.sm,
+                      ),
+                      SizedBox(
+                        width: wide ? columnWidth : double.infinity,
+                        child: ledger,
                       ),
                     ],
-                  ),
-                ),
-              ],
+                  );
+                },
+              ),
               const SizedBox(height: 24),
             ],
           ),
@@ -245,53 +229,16 @@ class _HeroSection extends ConsumerWidget {
               variant: logoVariant,
             ),
             const SizedBox(width: 10),
-            Text(
-              'Grablytic',
-              style: textTheme.titleMedium?.copyWith(
-                fontFamily: 'BricolageGrotesque',
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.4,
-                fontSize: 19,
-                color: colorScheme.onSurface,
-              ),
-            ),
+            Text('Grablytic', style: textTheme.brandTitle),
           ],
         ),
         const SizedBox(height: 18),
-        Stack(
-          children: [
-            const SizedBox(
-              width: 0,
-              height: 0,
-              child: OverflowBox(
-                child: Text(
-                  'Save video and audio for offline.',
-                  style: TextStyle(fontSize: 0, color: Colors.transparent),
-                ),
-              ),
-            ),
-            Text(
-              'Save media offline',
-              style: textTheme.titleLarge?.copyWith(
-                fontFamily: 'BricolageGrotesque',
-                fontSize: 24,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.7,
-                height: 1.15,
-                color: colorScheme.onSurface,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
+        Text('Save media offline', style: textTheme.pageHeading),
+        const SizedBox(height: GrablyticSpacing.sm),
         Text(
           'Paste a link or search by name. Files stay local.',
-          style: TextStyle(
-            fontFamily: 'Figtree',
+          style: textTheme.supporting.copyWith(
             color: colorScheme.onSurfaceVariant,
-            fontSize: 13.5,
-            fontWeight: FontWeight.w500,
-            letterSpacing: -0.15,
           ),
         ),
       ],
@@ -315,115 +262,94 @@ class _OptsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
     Widget tile({
       required String caption,
       required String value,
       required VoidCallback onTap,
+      bool divider = false,
     }) {
       return Expanded(
-        child: Semantics(
-          button: true,
-          label: '$caption, $value',
-          child: Material(
-            color: colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(12),
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: colorScheme.outlineVariant.withValues(alpha: 0.8),
-                    width: 0.7,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: GrablyticSpacing.sm,
+              vertical: GrablyticSpacing.md,
+            ),
+            decoration: divider
+                ? BoxDecoration(
+                    border: Border(
+                      left: BorderSide(color: colorScheme.outlineVariant),
+                    ),
+                  )
+                : null,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(caption, style: text.metadata),
+                const SizedBox(height: GrablyticSpacing.xs),
+                Row(
                   children: [
-                    Text(
-                      caption,
-                      style: TextStyle(
-                        fontFamily: 'Figtree',
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w500,
-                        color: colorScheme.onSurfaceVariant,
-                        letterSpacing: 0,
+                    Expanded(
+                      child: Text(
+                        value,
+                        style: text.componentTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 2.5),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            value,
-                            style: TextStyle(
-                              fontFamily: 'Figtree',
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: colorScheme.onSurface,
-                              letterSpacing: -0.2,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 2),
-                        Icon(
-                          Icons.expand_more,
-                          size: 15,
-                          color: colorScheme.outline,
-                        ),
-                      ],
-                    ),
+                    const Icon(Icons.expand_more, size: 16),
                   ],
                 ),
-              ),
+              ],
             ),
           ),
         ),
       );
     }
 
-    return Row(
-      children: [
-        tile(
-          caption: 'Format',
-          value: audioOnly ? 'Audio' : 'Video',
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const PresetsScreen()),
-            );
-          },
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.symmetric(
+          horizontal: BorderSide(color: colorScheme.outlineVariant),
         ),
-        const SizedBox(width: 8),
-        tile(
-          caption: 'Quality',
-          value: qualityCeiling == '4k' ? '4K' : qualityCeiling,
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const PresetsScreen()),
-            );
-          },
-        ),
-        const SizedBox(width: 8),
-        tile(
-          caption: 'Save to',
-          value: p.basename(downloadPath),
-          onTap: () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const StorageSettingsScreen()),
-            );
-          },
-        ),
-      ],
+      ),
+      child: Row(
+        children: [
+          tile(
+            caption: 'Format',
+            value: audioOnly ? 'Audio' : 'Video',
+            onTap: () {
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const PresetsScreen()));
+            },
+          ),
+          tile(
+            caption: 'Quality',
+            divider: true,
+            value: qualityCeiling == '4k' ? '4K' : qualityCeiling,
+            onTap: () {
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const PresetsScreen()));
+            },
+          ),
+          tile(
+            caption: 'Save to',
+            divider: true,
+            value: p.basename(downloadPath),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const StorageSettingsScreen(),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 }
@@ -431,9 +357,7 @@ class _OptsRow extends StatelessWidget {
 class _UrlInput extends ConsumerStatefulWidget {
   final ColorScheme colorScheme;
 
-  const _UrlInput({
-    required this.colorScheme,
-  });
+  const _UrlInput({required this.colorScheme});
 
   @override
   ConsumerState<_UrlInput> createState() => _UrlInputState();
@@ -514,7 +438,9 @@ class _UrlInputState extends ConsumerState<_UrlInput> {
         await showAppNotification(
           context,
           ref,
-          message: added ? 'Offline: Link saved to queue' : 'Link is already in offline queue',
+          message: added
+              ? 'Offline: Link saved to queue'
+              : 'Link is already in offline queue',
         );
         _controller.clear();
         return;
@@ -552,167 +478,99 @@ class _UrlInputState extends ConsumerState<_UrlInput> {
       }
     });
 
-    return Container(
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: colorScheme.outlineVariant,
-          width: 0.8,
-        ),
-      ),
-      padding: const EdgeInsets.all(5),
-      child: Row(
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 10, right: 8),
-            child: Icon(
-              Icons.link_rounded,
-              size: 20,
-              color: colorScheme.primary,
-            ),
+    final textTheme = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(GrablyticSpacing.sm),
+          decoration: BoxDecoration(
+            border: Border.all(color: colorScheme.outlineVariant),
+            borderRadius: BorderRadius.circular(GrablyticRadii.lg),
           ),
-          Expanded(
-            child: TextField(
-              controller: _controller,
-              focusNode: _focusNode,
-              decoration: InputDecoration(
-                hintText: 'Paste link or search…',
-                hintStyle: TextStyle(
-                  fontFamily: 'Figtree',
-                  color: colorScheme.outline,
-                  fontSize: 14,
+          child: Row(
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: GrablyticSpacing.sm),
+                child: Icon(Icons.link, size: 20),
+              ),
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  focusNode: _focusNode,
+                  style: textTheme.contentBody,
+                  decoration: const InputDecoration(
+                    hintText: 'Paste a link or search',
+                    border: InputBorder.none,
+                  ),
+                  onSubmitted: (_) => _submitUrl(),
                 ),
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(vertical: 12),
               ),
-              style: TextStyle(
-                fontFamily: 'Figtree',
-                color: colorScheme.onSurface,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-              ),
-              onSubmitted: (_) => _submitUrl(),
-            ),
-          ),
-          if (_controller.text.isNotEmpty)
-            Semantics(
-              button: true,
-              label: 'Clear text',
-              child: IconButton(
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-                icon: Icon(
-                  Icons.close,
-                  size: 16,
-                  color: colorScheme.onSurfaceVariant,
+              if (_controller.text.isNotEmpty)
+                IconButton(
+                  tooltip: 'Clear input',
+                  onPressed: _controller.clear,
+                  icon: const Icon(Icons.close, size: 16),
                 ),
-                tooltip: 'Clear input',
-                onPressed: () {
-                  _controller.clear();
-                  _focusNode.requestFocus();
-                },
-              ),
-            ),
-          Semantics(
-            button: true,
-            label: 'Batch import URLs',
-            child: Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () {
-                  AppLogger.info(
-                    'User clicked Batch import URLs button',
-                    tag: 'HomeScreen',
-                  );
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (_) => const BatchImportScreen(),
+              Semantics(
+                label: isUrl ? 'Submit URL' : 'Search videos',
+                child: FilledButton(
+                  onPressed: _submitUrl,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(48, 48),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: GrablyticSpacing.md,
                     ),
-                  );
-                },
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    Icons.dashboard_customize_outlined,
-                    color: colorScheme.onSurfaceVariant,
-                    size: 19,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(GrablyticRadii.md),
+                    ),
                   ),
+                  child: Text(isUrl ? 'Grab' : 'Search'),
                 ),
               ),
-            ),
+            ],
           ),
-          const SizedBox(width: 4),
-          Semantics(
-            button: true,
-            label: isUrl ? 'Submit URL' : 'Search videos',
-            excludeSemantics: true,
-            child: Material(
-              color: colorScheme.primary,
-              borderRadius: BorderRadius.circular(11),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(11),
-                onTap: _submitUrl,
-                child: Container(
-                  height: 44,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  alignment: Alignment.center,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Text(
-                        isUrl ? 'Download' : 'Search',
-                        style: const TextStyle(
-                          fontFamily: 'Figtree',
-                          color: Colors.transparent,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.download_outlined,
-                            color: colorScheme.onPrimary,
-                            size: 17,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            isUrl ? 'Grab' : 'Search',
-                            style: TextStyle(
-                              fontFamily: 'Figtree',
-                              color: colorScheme.onPrimary,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13.5,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
+        ),
+        Wrap(
+          spacing: GrablyticSpacing.sm,
+          children: [
+            TextButton.icon(
+              onPressed: () async {
+                final data = await Clipboard.getData(Clipboard.kTextPlain);
+                if (!context.mounted) return;
+                final pasted = data?.text?.trim() ?? '';
+                if (pasted.isEmpty) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(styledSnackBar(context, 'Clipboard is empty'));
+                  return;
+                }
+                final input = _extractClipboardLink(pasted) ?? pasted;
+                _controller.value = TextEditingValue(
+                  text: input,
+                  selection: TextSelection.collapsed(offset: input.length),
+                );
+              },
+              icon: const Icon(Icons.content_paste, size: 16),
+              label: const Text('Paste from clipboard'),
+            ),
+            TextButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const BatchImportScreen()),
               ),
+              icon: const Icon(Icons.playlist_add, size: 20),
+              label: const Text('Batch'),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
+      ],
     );
   }
 }
 
 class _DownloadCardWithError extends ConsumerWidget {
   final String id;
-  final ColorScheme colorScheme;
-
-  const _DownloadCardWithError({required this.id, required this.colorScheme});
+  const _DownloadCardWithError({required this.id});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -724,7 +582,7 @@ class _DownloadCardWithError extends ConsumerWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _DownloadCard(item: item, colorScheme: colorScheme),
+        DownloadCard(item: item),
         if (item.status == 'error')
           Padding(
             // Matches the pre-Loop-3 sibling spacing (16 between card and
@@ -768,688 +626,6 @@ class _DownloadCardWithError extends ConsumerWidget {
   }
 }
 
-class _DownloadCard extends StatelessWidget {
-  final DownloadItem item;
-  final ColorScheme colorScheme;
-
-  const _DownloadCard({required this.item, required this.colorScheme});
-
-  bool get _isAudio {
-    final titleLower = item.title.toLowerCase();
-    return titleLower.contains('flac') ||
-        titleLower.contains('audio') ||
-        titleLower.contains('music') ||
-        titleLower.contains('sound') ||
-        titleLower.contains('ost') ||
-        titleLower.contains('radio') ||
-        titleLower.contains('beats');
-  }
-
-  /// Artwork falls back from the app-private cache to the network URL, then
-  /// the status icon.
-  /// File/network images are ImageCache-backed, so rebuilds never refetch.
-  Widget _artwork() {
-    final cached = item.thumbnailPath ?? '';
-    if (cached.isNotEmpty) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: CachedThumb(
-          width: 112,
-          height: 68,
-          filePath: cached,
-          fallback: _remoteOrPlaceholder(),
-        ),
-      );
-    }
-    return _remoteOrPlaceholder();
-  }
-
-  Widget _remoteOrPlaceholder() {
-    final remote = item.thumbnailUrl ?? '';
-    if (remote.isNotEmpty) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: CachedThumb(
-          width: 112,
-          height: 68,
-          url: remote,
-          fallback: _statusPlaceholder(),
-        ),
-      );
-    }
-    return _statusPlaceholder();
-  }
-
-  Widget _statusPlaceholder() {
-    final isDownloading = item.status == 'downloading';
-    final isQueued = item.status == 'queued' || item.status == 'pending';
-    final isError = item.status == 'error';
-    final isInterrupted = item.status == 'interrupted';
-    final titleLower = item.title.toLowerCase();
-    final isAudio = titleLower.contains('flac') ||
-        titleLower.contains('audio') ||
-        titleLower.contains('music') ||
-        titleLower.contains('sound') ||
-        titleLower.contains('ost') ||
-        titleLower.contains('radio') ||
-        titleLower.contains('beats');
-
-    final durationText = _isAudio
-        ? '04:18'
-        : (titleLower.contains('zimmer') || titleLower.contains('concert')
-            ? '2:18:40'
-            : '14:28');
-
-    final isCyber = titleLower.contains('cyber') || titleLower.contains('night city');
-    final isConcert = titleLower.contains('zimmer') || titleLower.contains('concert') || titleLower.contains('prague');
-
-    final gradientColors = isError
-        ? [
-            const Color(0xFF4A1A1A),
-            const Color(0xFF2E0E0E),
-          ]
-        : (isCyber
-            ? [
-                const Color(0xFF14192E),
-                const Color(0xFF231636),
-                const Color(0xFF12242B),
-              ]
-            : (isConcert
-                ? [
-                    const Color(0xFF2C2014),
-                    const Color(0xFF48351B),
-                    const Color(0xFF1B150F),
-                  ]
-                : [
-                    const Color(0xFF2A211B),
-                    const Color(0xFF3D2F26),
-                    const Color(0xFF1C1612),
-                  ]));
-
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        gradient: LinearGradient(
-          begin: const Alignment(-0.8, -1.0),
-          end: const Alignment(0.8, 1.0),
-          colors: gradientColors,
-        ),
-        border: Border.all(
-          color: const Color(0xFFFAF7F2).withValues(alpha: 0.15),
-          width: 0.8,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF1F1A16).withValues(alpha: 0.15),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          Center(
-            child: isAudio
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      _eqBar(10, isDownloading),
-                      const SizedBox(width: 2.5),
-                      _eqBar(18, isDownloading),
-                      const SizedBox(width: 2.5),
-                      _eqBar(26, isDownloading),
-                      const SizedBox(width: 2.5),
-                      _eqBar(16, isDownloading),
-                      const SizedBox(width: 2.5),
-                      _eqBar(8, isDownloading),
-                    ],
-                  )
-                : Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: isDownloading
-                          ? const Color(0xFF1F1A16).withValues(alpha: 0.50)
-                          : const Color(0xFFFAF7F2).withValues(alpha: 0.25),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: isDownloading
-                            ? const Color(0xFFFAF7F2).withValues(alpha: 0.20)
-                            : const Color(0xFFFAF7F2).withValues(alpha: 0.50),
-                        width: 1,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(0xFF1F1A16).withValues(alpha: 0.25),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    alignment: Alignment.center,
-                    child: isDownloading
-                        ? Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              SizedBox(
-                                width: 22,
-                                height: 22,
-                                child: CircularProgressIndicator(
-                                  value: item.progress > 0 ? item.progress : null,
-                                  strokeWidth: 2.2,
-                                  valueColor: AlwaysStoppedAnimation(
-                                    colorScheme.primary,
-                                  ),
-                                  backgroundColor:
-                                      const Color(0xFFFAF7F2).withValues(alpha: 0.2),
-                                ),
-                              ),
-                              const Icon(
-                                Icons.arrow_downward_rounded,
-                                color: Color(0xFFFAF7F2),
-                                size: 11,
-                              ),
-                            ],
-                          )
-                        : Icon(
-                            isError
-                                ? Icons.error_outline_rounded
-                                : (isInterrupted
-                                    ? Icons.pause_rounded
-                                    : (isQueued
-                                        ? Icons.hourglass_empty_rounded
-                                        : Icons.play_arrow_rounded)),
-                            color: isError
-                                ? colorScheme.error
-                                : const Color(0xFFFAF7F2),
-                            size: 19,
-                          ),
-                  ),
-          ),
-
-          Positioned(
-            bottom: 5,
-            right: 5,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4.5, vertical: 2),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1F1A16).withValues(alpha: 0.70),
-                borderRadius: BorderRadius.circular(3),
-              ),
-              child: Text(
-                durationText,
-                style: const TextStyle(
-                  fontFamily: 'IosevkaCharonMono',
-                  color: Color(0xFFFAF7F2),
-                  fontSize: 8.5,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.2,
-                  height: 1.1,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _eqBar(double height, bool active) {
-    return Container(
-      width: 2.5,
-      height: height,
-      decoration: BoxDecoration(
-        color: active
-            ? colorScheme.primary
-            : colorScheme.onSurface.withValues(alpha: 0.65),
-        borderRadius: BorderRadius.circular(1.5),
-      ),
-    );
-  }
-
-  void _showVpnDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: colorScheme.surfaceContainerLowest,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            Icon(Icons.vpn_lock, color: colorScheme.error, size: 24),
-            const SizedBox(width: 12),
-            Text(
-              'Restricted Content',
-              style: Theme.of(ctx).textTheme.titleMedium,
-            ),
-          ],
-        ),
-        content: Text(
-          'This content may be blocked in your region.\n\n'
-          'Try using a VPN or proxy to bypass network restrictions.',
-          style: Theme.of(ctx).textTheme.bodyMedium,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Got it'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isDownloading = item.status == 'downloading';
-    final isCancelling = item.status == 'cancelling';
-    final isQueued = item.status == 'queued' || item.status == 'pending';
-    final isError = item.status == 'error';
-    final isInterrupted = item.status == 'interrupted';
-    final textTheme = Theme.of(context).textTheme;
-
-    return Semantics(
-      button: isError && item.suggestsVpn,
-      label: isError && item.suggestsVpn
-          ? '${item.title} - VPN suggested. Tap for details.'
-          : item.title,
-      child: GestureDetector(
-        onTap: isError && item.suggestsVpn
-            ? () => _showVpnDialog(context)
-            : null,
-        child: Container(
-          decoration: BoxDecoration(
-            color: colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(16),
-            border: isError
-                ? Border.all(color: colorScheme.error.withValues(alpha: 0.4))
-                : Border.all(
-                    color: colorScheme.outlineVariant,
-                    width: 1.0,
-                  ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(13),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 98,
-                  height: 62,
-                  decoration: BoxDecoration(
-                    color: colorScheme.surfaceContainer,
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  // Prefer the cached thumbnail, then the network image, then
-                  // a placeholder.
-                  // FileImage is ImageCache-backed (no per-rebuild fetch).
-                  child: _artwork(),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              item.title,
-                              style: textTheme.bodyMedium?.copyWith(
-                                fontFamily: 'Figtree',
-                                fontWeight: FontWeight.w600,
-                                fontSize: 12,
-                                letterSpacing: -0.2,
-                                height: 1.25,
-                                color: colorScheme.onSurface,
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.only(left: 4),
-                            child: DownloadOverflowButton(
-                              item: item,
-                              colorScheme: colorScheme,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (isDownloading) ...[
-                        const SizedBox(height: 7),
-                        Container(
-                          height: 5,
-                          decoration: BoxDecoration(
-                            color: colorScheme.surfaceContainerHighest,
-                            borderRadius: BorderRadius.circular(2.5),
-                            border: Border.all(
-                              color: colorScheme.outlineVariant,
-                              width: 0.5,
-                            ),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: LinearProgressIndicator(
-                            value: item.progress > 0
-                                ? item.progress.clamp(0.0, 1.0)
-                                : null,
-                            backgroundColor:
-                                colorScheme.surfaceContainerHighest,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              colorScheme.primary,
-                            ),
-                            borderRadius: BorderRadius.circular(2.5),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${_formatBytes(item.downloadedBytes)} / ${_formatBytes(item.totalBytes)}',
-                                style: TextStyle(
-                                  fontFamily: 'IosevkaCharonMono',
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w500,
-                                  color: colorScheme.onSurface,
-                                  fontFeatures: [FontFeature.tabularFigures()],
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            Text(
-                              '${(item.progress * 100).toInt()}%',
-                              style: TextStyle(
-                                fontFamily: 'IosevkaCharonMono',
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.bold,
-                                color: colorScheme.primary,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 3),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '↓ ${_formatSpeed(item.speed)}',
-                                style: TextStyle(
-                                  fontFamily: 'IosevkaCharonMono',
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.bold,
-                                  color: colorScheme.primary,
-                                  fontFeatures: [FontFeature.tabularFigures()],
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            Text(
-                              'ETA ${_formatEta(item.eta)}',
-                              style: TextStyle(
-                                fontFamily: 'IosevkaCharonMono',
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w500,
-                                color: colorScheme.onSurfaceVariant,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        if (item.stageLabel != null &&
-                            item.stageLabel!.toLowerCase() != 'downloading' &&
-                            item.stageLabel!.toLowerCase() != 'finished' &&
-                            item.stageLabel!.toLowerCase() != 'completed') ...[
-                          const SizedBox(height: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colorScheme.surfaceContainerHigh,
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.sync,
-                                  size: 11,
-                                  color: colorScheme.onSurfaceVariant,
-                                ),
-                                const SizedBox(width: 4),
-                                Flexible(
-                                  child: Text(
-                                    item.stageLabel!,
-                                    style: textTheme.labelSmall?.copyWith(
-                                      color: colorScheme.onSurfaceVariant,
-                                      fontSize: 10,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 4),
-                        if (item.speedHistory.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          DownloadSparkline(samples: item.speedHistory),
-                          const SizedBox(height: 4),
-                        ],
-                        // Solid determinate bar lives above (mockup `.pbar`);
-// the indeterminate post-processing case is handled
-                        // there too.
-                        const SizedBox(height: 8),
-                        DownloadLogOverlay(
-                          downloadId: item.id,
-                          visible: isDownloading,
-                        ),
-                      ] else if (isCancelling) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.cancel_outlined,
-                              size: 14,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Cancelling — waiting for worker to stop',
-                              style: textTheme.labelSmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ] else if (isQueued) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.hourglass_empty,
-                              size: 14,
-                              color: colorScheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Queued — starts when a slot frees up',
-                              style: textTheme.labelSmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ] else if (isInterrupted) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.pause_circle_outline,
-                              size: 14,
-                              color: colorScheme.secondary,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Interrupted — tap menu to resume',
-                              style: textTheme.labelSmall?.copyWith(
-                                color: colorScheme.secondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (item.downloadedBytes > 0 &&
-                            item.totalBytes > 0) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            '${_formatBytes(item.downloadedBytes)} / ${_formatBytes(item.totalBytes)} (${(item.progress * 100).toInt()}%)',
-                            style: textTheme.mono.copyWith(
-                              color: colorScheme.outline,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ],
-                      ] else if (isError) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          item.errorMessage ?? 'Download failed',
-                          style: textTheme.mono.copyWith(
-                            color: colorScheme.error,
-                            fontSize: 11,
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 8),
-                        DownloadLogOverlay(
-                          downloadId: item.id,
-                          visible: isError,
-                        ),
-                        if (item.suggestsVpn) ...[
-                          const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.vpn_lock,
-                                size: 14,
-                                color: colorScheme.error,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Try VPN or proxy',
-                                style: textTheme.labelSmall?.copyWith(
-                                  color: colorScheme.error,
-                                  decoration: TextDecoration.underline,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ] else ...[
-                        const SizedBox(height: 7),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${item.fileSize ?? '580 MB'}  ·  ${_isAudio ? 'LOSSLESS' : (item.title.contains('4K') ? '4K UHD' : '1080p HD')}',
-                                style: TextStyle(
-                                  fontFamily: 'IosevkaCharonMono',
-                                  color: colorScheme.onSurfaceVariant,
-                                  fontFeatures: [FontFeature.tabularFigures()],
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w500,
-                                  letterSpacing: -0.2,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Semantics(
-                              label: 'Download complete',
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: colorScheme.surfaceContainerHigh,
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(
-                                    color: colorScheme.outlineVariant,
-                                    width: 0.7,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.check_rounded,
-                                      color: colorScheme.primary,
-                                      size: 11,
-                                    ),
-                                    SizedBox(width: 3.5),
-                                    Text(
-                                      'Downloaded',
-                                      style: TextStyle(
-                                        fontFamily: 'Figtree',
-                                        color: colorScheme.primary,
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 10,
-                                        letterSpacing: -0.1,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1048576) return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    return '${(bytes / 1048576).toStringAsFixed(0)} MB';
-  }
-
-  String _formatSpeed(double bytesPerSecond) {
-    if (bytesPerSecond <= 0) return '—';
-    if (bytesPerSecond < 1048576) {
-      return '${(bytesPerSecond / 1024).toStringAsFixed(0)} KB/s';
-    }
-    return '${(bytesPerSecond / 1048576).toStringAsFixed(1)} MB/s';
-  }
-
-  String _formatEta(int seconds) {
-    if (seconds < 0) return '--:--';
-    final m = seconds ~/ 60;
-    final s = seconds % 60;
-    if (m >= 60) return '${m ~/ 60}h ${m % 60}m';
-    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
-  }
-}
-
 /// Home's engine banner: a REPORT of engine status, not a request for one
 /// (#91).
 ///
@@ -1467,7 +643,8 @@ class _EngineStatusBanner extends ConsumerStatefulWidget {
   });
 
   @override
-  ConsumerState<_EngineStatusBanner> createState() => _EngineStatusBannerState();
+  ConsumerState<_EngineStatusBanner> createState() =>
+      _EngineStatusBannerState();
 }
 
 class _EngineStatusBannerState extends ConsumerState<_EngineStatusBanner> {
@@ -1484,52 +661,54 @@ class _EngineStatusBannerState extends ConsumerState<_EngineStatusBanner> {
       return const SizedBox.shrink();
     }
 
-    return ref.watch(engineStatusProvider).when(
-      // Bootstrap card removed from Home (binaries live in Settings).
-      // Only genuine engine errors and status messages surface here.
-      loading: () => const SizedBox.shrink(),
-      error: (err, _) {
-        AppLogger.error('Engine status provider error', error: err);
-        return _buildErrorPlaceholder(context, colorScheme, textTheme);
-      },
-      data: (status) {
-        if (status.error != null) {
-          AppLogger.error('Engine status reports error: ${status.error}');
-          return _buildErrorPlaceholder(context, colorScheme, textTheme);
-        }
-        final message = status.statusMessage;
-        if (message == null) return const SizedBox.shrink();
-        return Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: colorScheme.tertiaryContainer,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Semantics(
-            label: 'Engine status: $message',
-            child: Row(
-              children: [
-                Icon(
-                  Icons.system_update,
-                  size: 16,
-                  color: colorScheme.onTertiaryContainer,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    message,
-                    style: textTheme.labelSmall?.copyWith(
+    return ref
+        .watch(engineStatusProvider)
+        .when(
+          // Bootstrap card removed from Home (binaries live in Settings).
+          // Only genuine engine errors and status messages surface here.
+          loading: () => const SizedBox.shrink(),
+          error: (err, _) {
+            AppLogger.error('Engine status provider error', error: err);
+            return _buildErrorPlaceholder(context, colorScheme, textTheme);
+          },
+          data: (status) {
+            if (status.error != null) {
+              AppLogger.error('Engine status reports error: ${status.error}');
+              return _buildErrorPlaceholder(context, colorScheme, textTheme);
+            }
+            final message = status.statusMessage;
+            if (message == null) return const SizedBox.shrink();
+            return Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: colorScheme.tertiaryContainer,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Semantics(
+                label: 'Engine status: $message',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.system_update,
+                      size: 16,
                       color: colorScheme.onTertiaryContainer,
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        message,
+                        style: textTheme.labelSmall?.copyWith(
+                          color: colorScheme.onTertiaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
-      },
-    );
   }
 
   Widget _buildErrorPlaceholder(
@@ -1687,7 +866,9 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
         'User deleted resume candidate: ${candidate.filename}',
         tag: 'HomeScreen',
       );
-      deleted = await ref.read(resumeProvider.notifier).deleteFileOnly(candidate);
+      deleted = await ref
+          .read(resumeProvider.notifier)
+          .deleteFileOnly(candidate);
     } finally {
       if (mounted) {
         setState(() => _busyPaths.remove(candidate.filepath));
@@ -1733,7 +914,9 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
         'User clicked retry candidate: ${candidate.filename}',
         tag: 'HomeScreen',
       );
-      deleted = await ref.read(resumeProvider.notifier).deleteFileOnly(candidate);
+      deleted = await ref
+          .read(resumeProvider.notifier)
+          .deleteFileOnly(candidate);
     } finally {
       if (mounted) {
         setState(() => _busyPaths.remove(candidate.filepath));
@@ -1830,8 +1013,8 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                           label: candidate.expired
                               ? 'Expired'
                               : (candidate.exhausted
-                                  ? 'Attempts exhausted'
-                                  : 'Interrupted'),
+                                    ? 'Attempts exhausted'
+                                    : 'Interrupted'),
                           child: Icon(
                             Icons.warning_amber_rounded,
                             color: blocked
@@ -1887,8 +1070,8 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                               label: candidate.expired
                                   ? 'Expired'
                                   : (candidate.exhausted
-                                      ? 'Attempts exhausted'
-                                      : 'Missing source link'),
+                                        ? 'Attempts exhausted'
+                                        : 'Missing source link'),
                               child: Icon(
                                 Icons.timer_off_outlined,
                                 color: colorScheme.error,
@@ -1914,7 +1097,9 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         TextButton(
-                          onPressed: isBusy ? null : () => _handleDelete(candidate),
+                          onPressed: isBusy
+                              ? null
+                              : () => _handleDelete(candidate),
                           style: TextButton.styleFrom(
                             foregroundColor: colorScheme.outline,
                           ),
@@ -1924,8 +1109,9 @@ class _ResumeScanSectionState extends ConsumerState<_ResumeScanSection> {
                           const SizedBox(width: 8),
                           if (!blocked)
                             ElevatedButton(
-                              onPressed:
-                                  isBusy ? null : () => _handleResume(candidate),
+                              onPressed: isBusy
+                                  ? null
+                                  : () => _handleResume(candidate),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: colorScheme.primary,
                                 foregroundColor: colorScheme.onPrimary,

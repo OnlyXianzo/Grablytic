@@ -137,9 +137,11 @@ Useful docs: [architecture](docs/architecture.md),
 - Shared state goes through Riverpod. `setState()` is only for short-lived
   widget state such as a loading flag or a text controller.
 - Colors come from `GrablyticColors`. Do not write hex literals in widgets.
-- Headings use Bricolage Grotesque, body text uses Figtree. Numbers, URLs, and
-  format codes use IosevkaCharonMono through the text theme. InstrumentSans
-  remains only in legacy settings screens; migrate it when you touch them.
+- Read and follow [DESIGN.md](DESIGN.md) before modifying UI code. Reuse its
+  semantic tokens and component APIs. Document any necessary exception.
+- Headings use Bricolage Grotesque and body text uses Figtree. Technical output
+  uses JetBrains Mono NL through the shared text theme. Migrate legacy
+  InstrumentSans when touching the relevant UI.
 - Interactive targets are at least 48x48. Add semantic labels to icon-only
   controls.
 - Use `const` constructors where they fit. Keep widgets free of business logic.

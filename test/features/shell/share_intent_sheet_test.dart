@@ -42,17 +42,18 @@ void main() {
   setUpAll(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('dev.fluttercommunity.plus/connectivity'),
-      (MethodCall call) async {
-        if (call.method == 'check') return ['wifi'];
-        return null;
-      },
-    );
+          const MethodChannel('dev.fluttercommunity.plus/connectivity'),
+          (MethodCall call) async {
+            if (call.method == 'check') return ['wifi'];
+            return null;
+          },
+        );
   });
 
   group('ShareIntentSheet', () {
-    testWidgets('shows URL and gated Continue when engine is ready',
-        (tester) async {
+    testWidgets('shows URL and gated Continue when engine is ready', (
+      tester,
+    ) async {
       final prefs = await _prefs();
       final mockEngine = MockEngineService();
       await tester.pumpWidget(
@@ -106,8 +107,9 @@ void main() {
       expect(find.text('Sample Video'), findsOneWidget);
     });
 
-    testWidgets('disables Continue while engine is still setting up',
-        (tester) async {
+    testWidgets('disables Continue while engine is still setting up', (
+      tester,
+    ) async {
       final prefs = await _prefs();
       final mockEngine = MockEngineService();
       // Never-completing completer (no Timer scheduled) => AsyncLoading.
@@ -167,8 +169,9 @@ void main() {
     // result across tests sharing one URL — isolate each test.
     setUp(() => ExtractionCache.instance.clear());
 
-    testWidgets('shows duration + stream counts + fallback art',
-        (tester) async {
+    testWidgets('shows duration + stream counts + fallback art', (
+      tester,
+    ) async {
       final prefs = await _prefs();
       final mockEngine = MockEngineService();
       await tester.pumpWidget(
@@ -185,15 +188,16 @@ void main() {
       await tester.pumpAndSettle();
 
       // 312 s from the mock => 05:12 via _formatDuration.
-      expect(find.text('Duration 05:12'), findsOneWidget);
+      expect(find.textContaining('youtube.com · 05:12'), findsOneWidget);
       // Mock returns 4 video + 2 audio, no muxed.
-      expect(find.text('4 video · 2 audio streams'), findsOneWidget);
+      expect(find.text('4 video · 2 audio'), findsOneWidget);
       // Null thumbnail => fallback placeholder icon.
       expect(find.byIcon(Icons.movie_outlined), findsOneWidget);
     });
 
-    testWidgets('renders network thumbnail when engine provides one',
-        (tester) async {
+    testWidgets('renders network thumbnail when engine provides one', (
+      tester,
+    ) async {
       final prefs = await _prefs();
       final mockEngine = _ThumbnailMockEngine();
       await tester.pumpWidget(
@@ -212,7 +216,7 @@ void main() {
       // Image widget is present even while the network fetch resolves/fails
       // (errorBuilder covers the failure path in tests without HTTP mocks).
       expect(find.byType(Image), findsWidgets);
-      expect(find.text('Duration 05:12'), findsOneWidget);
+      expect(find.textContaining('youtube.com · 05:12'), findsOneWidget);
     });
   });
 }

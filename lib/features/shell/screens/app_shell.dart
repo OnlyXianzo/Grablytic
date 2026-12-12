@@ -1,3 +1,4 @@
+import '../../../core/theme/app_theme.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io' show Platform;
@@ -149,7 +150,9 @@ class _AppShellState extends ConsumerState<AppShell>
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final text = data?.text?.trim();
-      if (text == null || text.isEmpty || text == _lastInspectedClipboardText) return;
+      if (text == null || text.isEmpty || text == _lastInspectedClipboardText) {
+        return;
+      }
       // Extract first URL via importer (handles shortcodes, csv quirks) or fallback to raw URL.
       String? candidate;
       final links = extractLinks(text);
@@ -158,7 +161,9 @@ class _AppShellState extends ConsumerState<AppShell>
       } else {
         final trimmed = text.trim();
         if (trimmed.contains(' ') == false && trimmed.contains('.')) {
-          candidate = normalizeQueueUrl(trimmed) ?? (trimmed.startsWith('http') ? trimmed : null);
+          candidate =
+              normalizeQueueUrl(trimmed) ??
+              (trimmed.startsWith('http') ? trimmed : null);
         }
       }
       if (candidate == null || candidate.isEmpty) return;
@@ -169,10 +174,15 @@ class _AppShellState extends ConsumerState<AppShell>
       final offline = await isDeviceOffline();
       if (!mounted) return;
       if (offline) {
-        final added = await ref.read(offlineQueueProvider.notifier).addLink(candidate, source: 'clipboard');
+        final added = await ref
+            .read(offlineQueueProvider.notifier)
+            .addLink(candidate, source: 'clipboard');
         if (added && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            styledSnackBar(context, 'Offline: Clipboard link queued ($candidate)'),
+            styledSnackBar(
+              context,
+              'Offline: Clipboard link queued ($candidate)',
+            ),
           );
         }
         return;
@@ -189,7 +199,11 @@ class _AppShellState extends ConsumerState<AppShell>
               // Switch to Home tab if not already there.
               if (_currentIndex != 0) {
                 setState(() => _currentIndex = 0);
-                _pageController.animateToPage(0, duration: const Duration(milliseconds: 250), curve: Curves.easeInOut);
+                _pageController.animateToPage(
+                  0,
+                  duration: GrablyticMotion.navigation,
+                  curve: Curves.easeInOut,
+                );
               }
             },
           ),
@@ -355,7 +369,10 @@ class _AppShellState extends ConsumerState<AppShell>
         _currentIndex = 0;
         _pageController.jumpToPage(0);
         ScaffoldMessenger.of(context).showSnackBar(
-          styledSnackBar(context, 'Engine still setting up — review the link, then retry.'),
+          styledSnackBar(
+            context,
+            'Engine still setting up — review the link, then retry.',
+          ),
         );
         return;
       }
@@ -413,7 +430,9 @@ class _AppShellState extends ConsumerState<AppShell>
         'container': settings.qualityCeiling == 'best' ? 'mkv' : 'mp4',
         'quality_ceiling': settings.qualityCeiling,
         'audio_only': settings.audioOnly,
-        ...(await secureSettingsDownloadConfig(ref.read(settingsProvider.notifier))),
+        ...(await secureSettingsDownloadConfig(
+          ref.read(settingsProvider.notifier),
+        )),
       };
 
       try {
@@ -841,7 +860,7 @@ class _FluidBottomNavBarState extends State<_FluidBottomNavBar> {
     if (vp > 0 && !_animationsDisabled(context)) {
       widget.pageController.animateTo(
         target * vp,
-        duration: const Duration(milliseconds: 250),
+        duration: GrablyticMotion.navigation,
         curve: Curves.easeOut,
       );
     } else if (vp > 0) {
@@ -1010,8 +1029,8 @@ class _FluidBottomNavBarState extends State<_FluidBottomNavBar> {
                                                     ?.copyWith(
                                                       fontWeight:
                                                           activeWeight > 0.5
-                                                              ? FontWeight.w700
-                                                              : FontWeight.w500,
+                                                          ? FontWeight.w700
+                                                          : FontWeight.w500,
                                                       color: textColor,
                                                       fontSize: 11,
                                                       letterSpacing: -0.1,
