@@ -28,6 +28,15 @@ private const val KEY_SUPPORTED = "supported"
 private const val KEY_TYPE = "type"
 private const val KEY_VARIANT = "variant"
 private const val KEY_FINISHED = "finished"
+private const val DOWNLOAD_COMPLETE_CHANNEL = "download_complete"
+private const val BIN_NODE = "node"
+private const val BIN_DENO = "deno"
+private const val BIN_FFMPEG = "ffmpeg"
+private const val EMPTY_JSON = "{}"
+private const val ENGINE_LOG_TAG = "GrablyticEngine"
+private const val KEY_CACHE_DIR = "cache_dir"
+private const val KEY_CONFIG = "config"
+private const val KEY_URL = "url"
 private const val ENGINE_MODULE = "grablytic_engine"
 private const val KEY_ERROR_MESSAGE = "error_message"
 private const val KEY_DOWNLOAD_ID = "download_id"
@@ -414,7 +423,7 @@ open class MainActivity : FlutterActivity() {
         // one Dart handling (the old Dart code enqueued the push payload AND
         // drained the same URL → double "choose quality" sheet).
         scope.launch(Dispatchers.Main) {
-            methodChannel?.invokeMethod("intent/shared_url", mapOf("url" to url))
+            methodChannel?.invokeMethod("intent/shared_url", mapOf(KEY_URL to url))
         }
     }
 
@@ -501,18 +510,18 @@ open class MainActivity : FlutterActivity() {
             Python.getInstance().also { py = it }
         } catch (e: Exception) {
             pyStartFailed = true
-            android.util.Log.e("GrablyticEngine", "Python.start failed: ${e.message}")
+            android.util.Log.e(ENGINE_LOG_TAG, "Python.start failed: ${e.message}")
             null
         }
     }
 
     private fun pyJson(obj: PyObject): String {
-        val python = py ?: return "{}"
+        val python = py ?: return EMPTY_JSON
         return try {
             val jsonMod = python.getModule("json")
             jsonMod.callAttr("dumps", obj).toString()
         } catch (_: Exception) {
-            "{}"
+            EMPTY_JSON
         }
     }
 
@@ -524,11 +533,11 @@ open class MainActivity : FlutterActivity() {
      * (recursive, null-safe) and Python coerces it back via coerce_config().
      */
     private fun configJson(config: Map<String, Any>?): String {
-        if (config == null) return "{}"
+        if (config == null) return EMPTY_JSON
         return try {
             org.json.JSONObject(config as Map<*, *>).toString()
         } catch (_: Exception) {
-            "{}"
+            EMPTY_JSON
         }
     }
 
@@ -538,6 +547,23 @@ open class MainActivity : FlutterActivity() {
         private val outDir: String?,
     ) : EngineEventListener {
         private var noSinkWarned = false
+
+        private fun updateTerminalNotification(id: String, event: org.json.JSONObject) {
+            when (event.optString(KEY_EVENT)) {
+                KEY_FINISHED -> {
+                    DownloadService.finished(appContext, id)
+                    scanFileExact(appContext, event.optString("file_path", null))
+                    scanRecentMedia(appContext, outDir)
+                }
+                KEY_ERROR -> DownloadService.failed(
+                    appContext,
+                    id,
+                    event.optString(KEY_ERROR_MESSAGE, null).takeIf { it.isNotEmpty() },
+                )
+                KEY_PAUSED -> DownloadService.done(appContext, id)
+                KEY_CANCELLED -> DownloadService.done(appContext, id, true)
+            }
+        }
 
         override fun onEvent(eventJson: String) {
             val terminalId = try {
@@ -565,18 +591,9 @@ open class MainActivity : FlutterActivity() {
                             "postprocessing" -> {
                                 DownloadService.updateStage(appContext, id, obj.optString("stage_label", "Processing..."))
                             }
-                            KEY_FINISHED, KEY_ERROR, KEY_CANCELLED, KEY_PAUSED -> {
+                            in TERMINAL_EVENTS -> {
                                 activeCallbacks.remove(id)
-                                when (obj.optString(KEY_EVENT)) {
-                                    KEY_FINISHED -> {
-                                        DownloadService.finished(appContext, id)
-                                        scanFileExact(appContext, obj.optString("file_path", null))
-                                        scanRecentMedia(appContext, outDir)
-                                    }
-                                    KEY_ERROR -> DownloadService.failed(appContext, id, obj.optString(KEY_ERROR_MESSAGE, null).takeIf { it.isNotEmpty() })
-                                    KEY_PAUSED -> DownloadService.done(appContext, id)
-                                    else -> DownloadService.done(appContext, id, true)
-                                }
+                                updateTerminalNotification(id, obj)
                             }
                         }
                     }
@@ -600,7 +617,7 @@ open class MainActivity : FlutterActivity() {
                     }
                 } else if (!noSinkWarned) {
                     noSinkWarned = true
-                    android.util.Log.w("GrablyticEngine", "EventChannel sink null — Flutter is not listening")
+                    android.util.Log.w(ENGINE_LOG_TAG, "EventChannel sink null — Flutter is not listening")
                 }
             }
         }
@@ -644,10 +661,10 @@ open class MainActivity : FlutterActivity() {
                         if (mgr != null) {
                             // Ensure channel exists (mirrors DownloadService.ensureChannel)
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                                if (mgr.getNotificationChannel("download_complete") == null) {
+                                if (mgr.getNotificationChannel(DOWNLOAD_COMPLETE_CHANNEL) == null) {
                                     mgr.createNotificationChannel(
                                         android.app.NotificationChannel(
-                                            "download_complete",
+                                            DOWNLOAD_COMPLETE_CHANNEL,
                                             "Download complete",
                                             android.app.NotificationManager.IMPORTANCE_HIGH,
                                         ).apply { description = "Alerts when a download finishes" },
@@ -664,7 +681,7 @@ open class MainActivity : FlutterActivity() {
                                     android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
                                 )
                             } catch (_: Exception) { null }
-                            val notif = androidx.core.app.NotificationCompat.Builder(applicationContext, "download_complete")
+                            val notif = androidx.core.app.NotificationCompat.Builder(applicationContext, DOWNLOAD_COMPLETE_CHANNEL)
                                 .setContentTitle(title)
                                 .setContentText(message)
                                 .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(message))
@@ -692,7 +709,7 @@ open class MainActivity : FlutterActivity() {
                 "intent/get_shared" -> {
                     // Pops one URL per call (null when empty) so the Dart
                     // drain loop collects every queued share, in order.
-                    result.success(mapOf("url" to sharedUrls.poll()))
+                    result.success(mapOf(KEY_URL to sharedUrls.poll()))
                 }
                 // Open a URL with the system resolver (ACTION_VIEW): if an
                 // app registered for the host (e.g. the GitHub app for
@@ -702,7 +719,7 @@ open class MainActivity : FlutterActivity() {
                 // null for undeclared intents, so never gate on it — just
                 // startActivity and catch ActivityNotFoundException.
                 "intent/open_url" -> {
-                    val url = call.argument<String>("url")
+                    val url = call.argument<String>(KEY_URL)
                     try {
                         val uri = android.net.Uri.parse(url)
                         val scheme = uri?.scheme?.lowercase()
@@ -775,7 +792,7 @@ open class MainActivity : FlutterActivity() {
                     val outputDir = call.argument<String>("output_dir")
                     this.outputDir = outputDir
                     val dartFfmpegPath = call.argument<String>("ffmpeg_path")
-                    val cacheDir = call.argument<String>("cache_dir")
+                    val cacheDir = call.argument<String>(KEY_CACHE_DIR)
                     val cookiesPath = call.argument<String>("cookies_path")
                     this.aria2cPath = call.argument<String>("aria2c_path")
                     val dartDenoPath = call.argument<String>("deno_path")
@@ -797,9 +814,9 @@ open class MainActivity : FlutterActivity() {
                             emptyMap()
                         }
                         val allLdDirs = listOfNotNull(
-                            bins["ffmpeg"]?.ldLibDir,
-                            bins["deno"]?.ldLibDir,
-                            bins["node"]?.ldLibDir,
+                            bins[BIN_FFMPEG]?.ldLibDir,
+                            bins[BIN_DENO]?.ldLibDir,
+                            bins[BIN_NODE]?.ldLibDir,
                             applicationContext.applicationInfo.nativeLibraryDir,
                         ).distinct()
                         val binStatuses = BinaryPackageManager.status(bins, allLdDirs).associateBy { it.name }
@@ -809,9 +826,9 @@ open class MainActivity : FlutterActivity() {
                                 "${s.name}: ok=${s.ok} version=${s.version} ${s.detail}",
                             )
                         }
-                        val ffmpegBin = bins["ffmpeg"]?.takeIf { binStatuses["ffmpeg"]?.ok == true }
-                        val denoBin = bins["deno"]?.takeIf { binStatuses["deno"]?.ok == true }
-                        val nodeBin = bins["node"]?.takeIf { binStatuses["node"]?.ok == true }
+                        val ffmpegBin = bins[BIN_FFMPEG]?.takeIf { binStatuses[BIN_FFMPEG]?.ok == true }
+                        val denoBin = bins[BIN_DENO]?.takeIf { binStatuses[BIN_DENO]?.ok == true }
+                        val nodeBin = bins[BIN_NODE]?.takeIf { binStatuses[BIN_NODE]?.ok == true }
                         ffmpegPath = ffmpegBin?.executable ?: dartFfmpegPath
                         val ffmpegLdPath = allLdDirs.joinToString(":").takeIf { it.isNotEmpty() }
                         val resolvedNodePath = nodeBin?.executable
@@ -894,9 +911,9 @@ open class MainActivity : FlutterActivity() {
                     }
                 }
                 "download/start" -> {
-                    val url = call.argument<String>("url")
+                    val url = call.argument<String>(KEY_URL)
                     val downloadId = call.argument<String>(KEY_DOWNLOAD_ID)
-                    val config = call.argument<Map<String, Any>>("config")
+                    val config = call.argument<Map<String, Any>>(KEY_CONFIG)
                     val networkType = call.argument<String>("network_type")
 
                     val showAlert = try {
@@ -921,7 +938,7 @@ open class MainActivity : FlutterActivity() {
                             showAlert,
                         )
                     } catch (e: Exception) {
-                        android.util.Log.w("GrablyticEngine", "DownloadService.start failed: ${e.message}")
+                        android.util.Log.w(ENGINE_LOG_TAG, "DownloadService.start failed: ${e.message}")
                     }
 
                     // Keep-alive: check POST_NOTIFICATIONS on Main thread while foreground
@@ -1059,8 +1076,8 @@ open class MainActivity : FlutterActivity() {
                     }
                 }
                 "formats/get" -> {
-                    val url = call.argument<String>("url")
-                    val config = call.argument<Map<String, Any>>("config")
+                    val url = call.argument<String>(KEY_URL)
+                    val config = call.argument<Map<String, Any>>(KEY_CONFIG)
                     scope.launch(Dispatchers.IO) {
                         try {
                             val python = ensurePython() ?: run {
@@ -1082,8 +1099,8 @@ open class MainActivity : FlutterActivity() {
                     }
                 }
                 "playlist/info" -> {
-                    val url = call.argument<String>("url")
-                    val config = call.argument<Map<String, Any>>("config")
+                    val url = call.argument<String>(KEY_URL)
+                    val config = call.argument<Map<String, Any>>(KEY_CONFIG)
                     scope.launch(Dispatchers.IO) {
                         try {
                             val python = ensurePython() ?: run {
@@ -1108,7 +1125,7 @@ open class MainActivity : FlutterActivity() {
                     val query = call.argument<String>("query") ?: ""
                     val site = call.argument<String>("site") ?: "youtube"
                     val limit = call.argument<Int>("limit") ?: 20
-                    val config = call.argument<Map<String, Any>>("config")
+                    val config = call.argument<Map<String, Any>>(KEY_CONFIG)
                     scope.launch(Dispatchers.IO) {
                         try {
                             val python = ensurePython() ?: run {
@@ -1130,7 +1147,7 @@ open class MainActivity : FlutterActivity() {
                     }
                 }
                 "resume/scan" -> {
-                    val cacheDir = call.argument<String>("cache_dir")
+                    val cacheDir = call.argument<String>(KEY_CACHE_DIR)
                     scope.launch(Dispatchers.IO) {
                         try {
                             val python = ensurePython() ?: run {
@@ -1152,7 +1169,7 @@ open class MainActivity : FlutterActivity() {
                     }
                 }
                 "resume/report" -> {
-                    val cacheDir = call.argument<String>("cache_dir")
+                    val cacheDir = call.argument<String>(KEY_CACHE_DIR)
                     val filepath = call.argument<String>("filepath")
                     val success = call.argument<Boolean>(KEY_SUCCESS) ?: false
                     scope.launch(Dispatchers.IO) {
