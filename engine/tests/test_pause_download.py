@@ -1,5 +1,6 @@
 import http.server
 import json
+import logging
 import queue
 import threading
 
@@ -53,8 +54,10 @@ def test_pause_and_resume_native_http_reuses_partial_bytes(tmp_path, monkeypatch
             except (BrokenPipeError, ConnectionResetError):
                 pass
 
-        def log_message(self, *_args):
-            """Keep the fixture server quiet during test runs."""
+        def log_message(self, fmt, *args):
+            logging.getLogger(__name__).debug(
+                "%s: " + fmt, self.address_string(), *args
+            )
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)

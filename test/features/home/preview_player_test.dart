@@ -115,7 +115,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byTooltip('Close'), findsNothing);
         // Download button must remain completely unblocked
-        expect(find.text('Download Now'), findsOneWidget);
+        final download = find
+            .widgetWithText(ElevatedButton, 'Download Now')
+            .hitTestable();
+        expect(download, findsOneWidget);
+        expect(tester.widget<ElevatedButton>(download).onPressed, isNotNull);
       },
     );
 
@@ -155,7 +159,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byTooltip('Close'), findsNothing);
         // Download button must remain completely visible and usable
-        expect(find.text('Download Now'), findsOneWidget);
+        final download = find
+            .widgetWithText(ElevatedButton, 'Download Now')
+            .hitTestable();
+        expect(download, findsOneWidget);
+        expect(tester.widget<ElevatedButton>(download).onPressed, isNotNull);
       },
     );
   });

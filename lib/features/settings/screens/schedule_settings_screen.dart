@@ -19,10 +19,7 @@ class ScheduleSettingsScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          'Download Schedule',
-          style: Theme.of(context).textTheme.sectionHeading,
-        ),
+        title: Text('Download Schedule', style: textTheme.sectionHeading),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -83,7 +80,7 @@ class ScheduleSettingsScreen extends ConsumerWidget {
                     return ChoiceChip(
                       label: Text(
                         _dayLabels[i],
-                        style: TextStyle(
+                        style: textTheme.contentBody.copyWith(
                           fontWeight: selected
                               ? FontWeight.w600
                               : FontWeight.normal,

@@ -62,6 +62,24 @@ void main() {
         );
   });
 
+  testWidgets('URL input survives desktop layout resize', (tester) async {
+    tester.view.physicalSize = const Size(393, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await _pumpHome(tester, prefs, MockEngineService());
+
+    final field = find.byType(TextField);
+    const url = 'https://example.com/video';
+    await tester.enterText(field, url);
+    tester.view.physicalSize = const Size(1024, 850);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<TextField>(field).controller!.text, url);
+  });
+
   setUp(() => ExtractionCache.instance.clear());
 
   group('Home P4-3 fidelity (hero + pill + opts + sections)', () {

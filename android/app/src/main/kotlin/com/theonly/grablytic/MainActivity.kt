@@ -28,6 +28,9 @@ private const val KEY_SUPPORTED = "supported"
 private const val KEY_TYPE = "type"
 private const val KEY_VARIANT = "variant"
 private const val KEY_FINISHED = "finished"
+private const val ENGINE_MODULE = "grablytic_engine"
+private const val KEY_ERROR_MESSAGE = "error_message"
+private const val KEY_DOWNLOAD_ID = "download_id"
 private const val KEY_PAUSED = "paused"
 private const val KEY_CANCELLED = "cancelled"
 private const val METHOD_DOWNLOAD_CANCEL = "download/cancel"
@@ -258,10 +261,10 @@ open class MainActivity : FlutterActivity() {
         fun reportTerminalTimeout(id: String) {
             val eventJson = org.json.JSONObject().apply {
                 put(KEY_TYPE, KEY_EVENT)
-                put("download_id", id)
+                put(KEY_DOWNLOAD_ID, id)
                 put(KEY_EVENT, KEY_ERROR)
                 put("error_type", "ERROR_TIMEOUT")
-                put("error_message", "Download paused: background execution limit reached. Re-open app to resume.")
+                put(KEY_ERROR_MESSAGE, "Download paused: background execution limit reached. Re-open app to resume.")
                 put("suggests_vpn", false)
             }.toString()
 
@@ -540,7 +543,7 @@ open class MainActivity : FlutterActivity() {
             val terminalId = try {
                 val o = org.json.JSONObject(eventJson)
                 if (o.optString(KEY_TYPE) == KEY_EVENT && o.optString(KEY_EVENT) in TERMINAL_EVENTS) {
-                    o.optString("download_id").takeIf { it.isNotEmpty() }
+                    o.optString(KEY_DOWNLOAD_ID).takeIf { it.isNotEmpty() }
                 } else {
                     null
                 }
@@ -549,7 +552,7 @@ open class MainActivity : FlutterActivity() {
             try {
                 val obj = org.json.JSONObject(eventJson)
                 if (obj.optString(KEY_TYPE) == KEY_EVENT) {
-                    val id = obj.optString("download_id")
+                    val id = obj.optString(KEY_DOWNLOAD_ID)
                     if (id.isNotEmpty()) {
                         when (obj.optString(KEY_EVENT)) {
                             "downloading" -> {
@@ -570,7 +573,7 @@ open class MainActivity : FlutterActivity() {
                                         scanFileExact(appContext, obj.optString("file_path", null))
                                         scanRecentMedia(appContext, outDir)
                                     }
-                                    KEY_ERROR -> DownloadService.failed(appContext, id, obj.optString("error_message", null).takeIf { it.isNotEmpty() })
+                                    KEY_ERROR -> DownloadService.failed(appContext, id, obj.optString(KEY_ERROR_MESSAGE, null).takeIf { it.isNotEmpty() })
                                     KEY_PAUSED -> DownloadService.done(appContext, id)
                                     else -> DownloadService.done(appContext, id, true)
                                 }
@@ -620,14 +623,14 @@ open class MainActivity : FlutterActivity() {
                     result.success(mapOf(KEY_SUCCESS to true))
                 }
                 "notification/show_error" -> {
-                    val downloadId = call.argument<String>("download_id") ?: "err_${System.currentTimeMillis()}"
+                    val downloadId = call.argument<String>(KEY_DOWNLOAD_ID) ?: "err_${System.currentTimeMillis()}"
                     val title = call.argument<String>("title") ?: "Download failed"
                     val error = call.argument<String>(KEY_ERROR) ?: "Extraction or download failed"
                     DownloadService.failed(applicationContext, downloadId, "$title: $error")
                     result.success(mapOf(KEY_SUCCESS to true))
                 }
                 "notification/show_success" -> {
-                    val downloadId = call.argument<String>("download_id") ?: "ok_${System.currentTimeMillis()}"
+                    val downloadId = call.argument<String>(KEY_DOWNLOAD_ID) ?: "ok_${System.currentTimeMillis()}"
                     val title = call.argument<String>("title") ?: "Download complete"
                     val message = call.argument<String>("message") ?: title
                     // Gate on runtime permission (Android 13+) — matches NotificationManagerCompat.areNotificationsEnabled
@@ -837,7 +840,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             // The engine FAILS CLOSED on a non-absolute
                             // root (it is the trust anchor for every
                             // derived path). The old code threw that
@@ -864,7 +867,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val bootstrapResult = engine.callAttr("bootstrap")
 
                             // Force executable flag on freshly downloaded binaries
@@ -892,7 +895,7 @@ open class MainActivity : FlutterActivity() {
                 }
                 "download/start" -> {
                     val url = call.argument<String>("url")
-                    val downloadId = call.argument<String>("download_id")
+                    val downloadId = call.argument<String>(KEY_DOWNLOAD_ID)
                     val config = call.argument<Map<String, Any>>("config")
                     val networkType = call.argument<String>("network_type")
 
@@ -945,7 +948,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
 
                             val eventCallback = ProcessEngineEventListener(applicationContext, outputDir)
                             val ownedId = downloadId
@@ -979,7 +982,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val cleared = engine.callAttr("clear_download_archive")
                             val jsonStr = pyJson(cleared)
                             replySuccess(result, jsonStr)
@@ -1000,7 +1003,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val status = engine.callAttr("get_queue_status")
                             val jsonStr = pyJson(status)
                             replySuccess(result, jsonStr)
@@ -1022,7 +1025,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val updated = engine.callAttr("set_max_concurrent", maxConcurrent)
                             val jsonStr = pyJson(updated)
                             replySuccess(result, jsonStr)
@@ -1033,7 +1036,7 @@ open class MainActivity : FlutterActivity() {
                 }
                 METHOD_DOWNLOAD_PAUSE, METHOD_DOWNLOAD_CANCEL -> {
                     val pause = call.method == METHOD_DOWNLOAD_PAUSE
-                    val downloadId = call.argument<String>("download_id")
+                    val downloadId = call.argument<String>(KEY_DOWNLOAD_ID)
                     scope.launch(Dispatchers.IO) {
                         try {
                             val python = ensurePython() ?: run {
@@ -1045,7 +1048,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val function = if (pause) "pause_download" else "cancel_download"
                             val cancelResult = engine.callAttr(function, downloadId)
                             val jsonStr = pyJson(cancelResult)
@@ -1069,7 +1072,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val formatsResult = engine.callAttr("get_formats", url, configJson(config))
                             val jsonStr = pyJson(formatsResult)
                             replySuccess(result, jsonStr)
@@ -1092,7 +1095,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val playlistResult = engine.callAttr("get_playlist_info", url, configJson(config))
                             val jsonStr = pyJson(playlistResult)
                             replySuccess(result, jsonStr)
@@ -1117,7 +1120,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val searchResult = engine.callAttr("search_query", query, site, limit, configJson(config))
                             val jsonStr = pyJson(searchResult)
                             replySuccess(result, jsonStr)
@@ -1139,7 +1142,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val resumeResult = engine.callAttr("scan_resume_candidates", cacheDir)
                             val jsonStr = pyJson(resumeResult)
                             replySuccess(result, jsonStr)
@@ -1163,7 +1166,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val reportResult = engine.callAttr(
                                 "report_resume_attempt",
                                 cacheDir,
@@ -1282,7 +1285,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val updateResult = engine.callAttr("update_check")
                             val jsonStr = pyJson(updateResult)
                             replySuccess(result, jsonStr)
@@ -1304,7 +1307,7 @@ open class MainActivity : FlutterActivity() {
                                 replyError(result, ERR_ENGINE_UNAVAILABLE, MSG_ENGINE_NOT_READY)
                                 return@launch
                             }
-                            val engine = python.getModule("grablytic_engine")
+                            val engine = python.getModule(ENGINE_MODULE)
                             val channelResult = engine.callAttr("set_update_channel", channel)
                             val jsonStr = pyJson(channelResult)
                             replySuccess(result, jsonStr)
@@ -1328,7 +1331,7 @@ open class MainActivity : FlutterActivity() {
                             // DEBUG batch in logger.py) — without both, the
                             // copy can miss the newest bytes.
                             try {
-                                val engine = py?.getModule("grablytic_engine")
+                                val engine = py?.getModule(ENGINE_MODULE)
                                 engine?.callAttr("persistent_flush")
                                 engine?.callAttr("flush_log_sinks")
                             } catch (_: Exception) {

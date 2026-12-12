@@ -1,7 +1,7 @@
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/inset_sheet.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 
 import '../../../core/widgets/thumb.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1962,7 +1962,11 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
               children: [
                 Padding(
                   padding: const EdgeInsets.all(GrablyticSpacing.md),
-                  child: SelectableText(selectedLabel, style: textTheme.mono),
+                  child: SelectableText(
+                    selectedLabel,
+                    key: const PageStorageKey('stream-id-text'),
+                    style: textTheme.mono,
+                  ),
                 ),
               ],
             ),
@@ -2040,7 +2044,8 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
       if (format['ext'] case final String ext) ext.toUpperCase(),
       if (fps is num && fps > 0) '${fps.toInt()} fps',
       if (bitrate is num && bitrate > 0) '${bitrate.toInt()} kbps',
-      if (range is String && range.isNotEmpty && range != 'SDR') range,
+      if (format['is_hdr'] == true)
+        range is String && range.isNotEmpty && range != 'SDR' ? range : 'HDR',
       if (size is num && size >= 1) _formatSize(size.toInt()),
     ].join(' · ');
     return Semantics(
@@ -2263,8 +2268,9 @@ class _MediaPreviewState extends State<_MediaPreview> {
   Future<void> _startPlayback() async {
     final stream = widget.stream;
     final rawUrl = stream?['url'];
-    if (!_supportsPlayback || _loading || rawUrl is! String || rawUrl.isEmpty)
+    if (!_supportsPlayback || _loading || rawUrl is! String || rawUrl.isEmpty) {
       return;
+    }
     final rawHeaders = stream?['headers'];
     final headers = <String, String>{
       if (rawHeaders is Map)

@@ -232,6 +232,7 @@ void main() {
 
       expect(mockEngine.lastStartDownloadConfig, isNotNull);
       expect(mockEngine.lastStartDownloadConfig!['quality_ceiling'], '720p');
+      expect(mockEngine.lastStartDownloadConfig!['explicit_format_id'], '136');
       expect(mockEngine.lastStartDownloadConfig!['embed_subtitles'], isTrue);
       expect(mockEngine.lastStartDownloadConfig!['download_subtitles'], isTrue);
     });

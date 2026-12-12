@@ -745,7 +745,7 @@ class _LibraryGridCard extends ConsumerWidget {
     }
     final label = isError
         ? '${item.title}, failed'
-        : '${item.title}, ${isDownloading ? 'downloading' : 'completed'}';
+        : '${item.title}, ${isDownloading ? item.status : 'completed'}';
 
     return Semantics(
       label: label,
