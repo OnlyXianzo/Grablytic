@@ -1,6 +1,7 @@
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/inset_sheet.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../../core/widgets/thumb.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -122,6 +123,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
   String? _fileNameTemplate;
   late final TextEditingController _customFileNameController;
   String? _fileNameError;
+  bool _advancedExpanded = false;
 
   static const List<String> _predefinedFileNames = [
     '%(title)s.%(ext)s',
@@ -860,6 +862,8 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
+    final validationError =
+        _fileNameError ?? (_clipEnabled ? _clipValidationError : null);
     return Scaffold(
       appBar: AppBar(
         title: Text('Format picker', style: textTheme.sectionHeading),
@@ -896,6 +900,16 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                             style: textTheme.componentTitle,
                           ),
                           Text(_selectedSizeLabel(), style: textTheme.mono),
+                          if (validationError != null && !_advancedExpanded)
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                validationError,
+                                style: textTheme.supporting.copyWith(
+                                  color: colorScheme.error,
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -904,8 +918,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                       onPressed:
                           !_isStarting &&
                               _selectionValueLabel() != null &&
-                              (!_clipEnabled || _clipValidationError == null) &&
-                              _fileNameError == null
+                              validationError == null
                           ? _startDownload
                           : null,
                       style: ElevatedButton.styleFrom(
@@ -1119,9 +1132,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                       _buildSectionTile(
                         title: 'Video streams',
                         count: _videoFormats.length,
-                        selectedLabel: _selectedVideoFormat == null
-                            ? null
-                            : _selectedVideoFormat,
+                        selectedLabel: _selectedVideoFormat,
                         initiallyExpanded: true,
                         colorScheme: colorScheme,
                         textTheme: textTheme,
@@ -1138,9 +1149,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                       _buildSectionTile(
                         title: 'Combined streams',
                         count: _muxedFormats.length,
-                        selectedLabel: _selectedMuxedFormat == null
-                            ? null
-                            : _selectedMuxedFormat,
+                        selectedLabel: _selectedMuxedFormat,
                         initiallyExpanded: false,
                         colorScheme: colorScheme,
                         textTheme: textTheme,
@@ -1158,9 +1167,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                       _buildSectionTile(
                         title: 'Audio streams',
                         count: _audioFormats.length,
-                        selectedLabel: _selectedAudioFormat == null
-                            ? null
-                            : _selectedAudioFormat,
+                        selectedLabel: _selectedAudioFormat,
                         initiallyExpanded: _isAudioOnlyMode,
                         colorScheme: colorScheme,
                         textTheme: textTheme,
@@ -1176,7 +1183,9 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
                       ),
                     const SizedBox(height: 12),
                     ExpansionTile(
-                      key: const PageStorageKey('picker-advanced'),
+                      maintainState: true,
+                      onExpansionChanged: (expanded) =>
+                          setState(() => _advancedExpanded = expanded),
                       expansionAnimationStyle: AnimationStyle(
                         duration: GrablyticMotion.duration(
                           context,
@@ -1948,6 +1957,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
             ...children,
           if (selectedLabel != null)
             ExpansionTile(
+              key: const PageStorageKey('selected-stream-id'),
               title: const Text('Selected stream ID'),
               children: [
                 Padding(
@@ -2017,6 +2027,7 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
     final bitrate = format['abr'] ?? format['tbr'];
     final fps = format['fps'];
     final size = format['filesize'] ?? format['filesize_approx'];
+    final range = format['dynamic_range'];
     final title = video
         ? (height is num
               ? (width is num && width < height
@@ -2029,8 +2040,8 @@ class _FormatPickerScreenState extends ConsumerState<FormatPickerScreen> {
       if (format['ext'] case final String ext) ext.toUpperCase(),
       if (fps is num && fps > 0) '${fps.toInt()} fps',
       if (bitrate is num && bitrate > 0) '${bitrate.toInt()} kbps',
-      if (format['dynamic_range'] == 'HDR') 'HDR',
-      _formatSize(size is num ? size.toInt() : null),
+      if (range is String && range.isNotEmpty && range != 'SDR') range,
+      if (size is num && size >= 1) _formatSize(size.toInt()),
     ].join(' · ');
     return Semantics(
       selected: selected,
@@ -2240,10 +2251,20 @@ class _MediaPreviewState extends State<_MediaPreview> {
   bool _loading = false;
   bool _failed = false;
 
+  bool get _supportsPlayback =>
+      kIsWeb ||
+      switch (defaultTargetPlatform) {
+        TargetPlatform.android ||
+        TargetPlatform.iOS ||
+        TargetPlatform.macOS => true,
+        _ => false,
+      };
+
   Future<void> _startPlayback() async {
     final stream = widget.stream;
     final rawUrl = stream?['url'];
-    if (_loading || rawUrl is! String || rawUrl.isEmpty) return;
+    if (!_supportsPlayback || _loading || rawUrl is! String || rawUrl.isEmpty)
+      return;
     final rawHeaders = stream?['headers'];
     final headers = <String, String>{
       if (rawHeaders is Map)
@@ -2289,7 +2310,8 @@ class _MediaPreviewState extends State<_MediaPreview> {
   Widget build(BuildContext context) {
     final controller = _controller;
     final rawUrl = widget.stream?['url'];
-    final previewAvailable = rawUrl is String && rawUrl.isNotEmpty && !_failed;
+    final previewAvailable =
+        _supportsPlayback && rawUrl is String && rawUrl.isNotEmpty && !_failed;
     return Padding(
       padding: const EdgeInsets.all(GrablyticSpacing.lg),
       child: controller != null && controller.value.isInitialized && !_loading

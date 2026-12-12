@@ -85,7 +85,7 @@ class DownloadOverflowButton extends ConsumerWidget {
           ),
           PopupMenuItem(
             value: 'cancel_download',
-            enabled: _isActive && item.status != 'pausing',
+            enabled: _isActive,
             child: Row(
               children: [
                 Icon(
@@ -236,7 +236,6 @@ class DownloadOverflowButton extends ConsumerWidget {
     final notifier = ref.read(downloadProvider.notifier);
     switch (value) {
       case 'cancel_download':
-        if (item.status == 'pausing') return;
         if (!_isActive) {
           _snack(context, 'Nothing to cancel');
           return;

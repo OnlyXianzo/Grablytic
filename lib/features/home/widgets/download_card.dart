@@ -51,6 +51,7 @@ class DownloadCard extends ConsumerWidget {
     final resumable = paused || item.status == 'interrupted';
     final canCancel =
         _transferring ||
+        pausing ||
         item.status == 'queued' ||
         item.status == 'pending' ||
         item.status == 'paused';

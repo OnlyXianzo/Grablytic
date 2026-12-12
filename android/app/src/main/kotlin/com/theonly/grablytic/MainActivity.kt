@@ -29,6 +29,8 @@ private const val KEY_TYPE = "type"
 private const val KEY_VARIANT = "variant"
 private const val KEY_FINISHED = "finished"
 private const val KEY_PAUSED = "paused"
+private const val KEY_CANCELLED = "cancelled"
+private const val METHOD_DOWNLOAD_CANCEL = "download/cancel"
 private const val METHOD_DOWNLOAD_PAUSE = "download/pause"
 private const val ERR_ENGINE_UNAVAILABLE = "ERROR_ENGINE_UNAVAILABLE"
 private const val MSG_ENGINE_NOT_READY = "Engine is not ready"
@@ -165,7 +167,7 @@ open class MainActivity : FlutterActivity() {
 
         // Terminals missed per detach gap (mirrors the engine queue vocabulary).
         private const val MAX_UNDELIVERED_TERMINALS = 50
-        private val TERMINAL_EVENTS = setOf(KEY_FINISHED, KEY_ERROR, "cancelled", KEY_PAUSED)
+        private val TERMINAL_EVENTS = setOf(KEY_FINISHED, KEY_ERROR, KEY_CANCELLED, KEY_PAUSED)
 
         val activeCallbacks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
@@ -560,7 +562,7 @@ open class MainActivity : FlutterActivity() {
                             "postprocessing" -> {
                                 DownloadService.updateStage(appContext, id, obj.optString("stage_label", "Processing..."))
                             }
-                            KEY_FINISHED, KEY_ERROR, "cancelled", KEY_PAUSED -> {
+                            KEY_FINISHED, KEY_ERROR, KEY_CANCELLED, KEY_PAUSED -> {
                                 activeCallbacks.remove(id)
                                 when (obj.optString(KEY_EVENT)) {
                                     KEY_FINISHED -> {
@@ -1029,7 +1031,7 @@ open class MainActivity : FlutterActivity() {
                         }
                     }
                 }
-                METHOD_DOWNLOAD_PAUSE, "download/cancel" -> {
+                METHOD_DOWNLOAD_PAUSE, METHOD_DOWNLOAD_CANCEL -> {
                     val pause = call.method == METHOD_DOWNLOAD_PAUSE
                     val downloadId = call.argument<String>("download_id")
                     scope.launch(Dispatchers.IO) {

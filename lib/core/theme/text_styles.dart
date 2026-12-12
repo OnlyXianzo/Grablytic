@@ -1,5 +1,3 @@
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 
 extension GrablyticTextStyles on TextTheme {
@@ -9,7 +7,7 @@ extension GrablyticTextStyles on TextTheme {
     letterSpacing: -0.6,
   );
   TextStyle get brandTitle => pageHeading.copyWith(fontSize: 21);
-  TextStyle get sectionHeading => titleMedium!.copyWith(
+  TextStyle get sectionHeading => headlineMedium!.copyWith(
     fontSize: 18,
     fontWeight: FontWeight.w600,
     height: 1.3,

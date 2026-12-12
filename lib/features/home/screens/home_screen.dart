@@ -174,22 +174,25 @@ class HomeScreen extends ConsumerWidget {
                           ),
                     ],
                   );
-                  if (constraints.maxWidth >= 720) {
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: composer),
-                        const SizedBox(width: GrablyticSpacing.xxl),
-                        Expanded(child: ledger),
-                      ],
-                    );
-                  }
-                  return Column(
+                  final wide = constraints.maxWidth >= 720;
+                  final columnWidth =
+                      (constraints.maxWidth - GrablyticSpacing.xxl) / 2;
+                  return Flex(
+                    direction: wide ? Axis.horizontal : Axis.vertical,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      composer,
-                      const SizedBox(height: GrablyticSpacing.sm),
-                      ledger,
+                      SizedBox(
+                        width: wide ? columnWidth : double.infinity,
+                        child: composer,
+                      ),
+                      SizedBox(
+                        width: wide ? GrablyticSpacing.xxl : 0,
+                        height: wide ? 0 : GrablyticSpacing.sm,
+                      ),
+                      SizedBox(
+                        width: wide ? columnWidth : double.infinity,
+                        child: ledger,
+                      ),
                     ],
                   );
                 },
@@ -534,7 +537,7 @@ class _UrlInputState extends ConsumerState<_UrlInput> {
             TextButton.icon(
               onPressed: () async {
                 final data = await Clipboard.getData(Clipboard.kTextPlain);
-                if (!mounted) return;
+                if (!context.mounted) return;
                 final pasted = data?.text?.trim() ?? '';
                 if (pasted.isEmpty) {
                   ScaffoldMessenger.of(

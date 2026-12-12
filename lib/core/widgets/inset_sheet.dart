@@ -57,8 +57,10 @@ class _InsetSheetState extends State<_InsetSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final label = _expanded ? 'Collapse drawer' : 'Expand drawer';
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final keyboardOpen = keyboard > 0;
+    final expanded = _expanded || keyboardOpen;
+    final label = expanded ? 'Collapse drawer' : 'Expand drawer';
     return Padding(
       padding: EdgeInsets.only(bottom: keyboard),
       child: SafeArea(
@@ -76,9 +78,7 @@ class _InsetSheetState extends State<_InsetSheet> {
               GrablyticMotion.drawerResize,
             ),
             curve: GrablyticMotion.curve,
-            height:
-                constraints.maxHeight *
-                (_expanded || keyboard > 0 ? 0.86 : 0.58),
+            height: constraints.maxHeight * (expanded ? 0.86 : 0.58),
             child: Material(
               color: theme.scaffoldBackgroundColor,
               clipBehavior: Clip.antiAlias,
@@ -96,8 +96,10 @@ class _InsetSheetState extends State<_InsetSheet> {
                     onVerticalDragStart: (_) => _drag = 0,
                     onVerticalDragUpdate: (event) => _drag += event.delta.dy,
                     onVerticalDragEnd: (_) {
-                      if (_drag < -30 && !_expanded) _toggle();
-                      if (_drag > 30) {
+                      if (_drag < -30 && !expanded) _toggle();
+                      if (_drag > 30 && keyboardOpen) {
+                        FocusScope.of(context).unfocus();
+                      } else if (_drag > 30) {
                         if (_expanded) {
                           _toggle();
                         } else {
@@ -106,13 +108,13 @@ class _InsetSheetState extends State<_InsetSheet> {
                       }
                     },
                     child: InkWell(
-                      onTap: _toggle,
+                      onTap: keyboardOpen ? null : _toggle,
                       child: Semantics(
                         label: label,
                         button: true,
                         child: SizedBox(
                           width: double.infinity,
-                          height: 24,
+                          height: kMinInteractiveDimension,
                           child: Center(
                             child: Container(
                               width: 38,
@@ -155,9 +157,9 @@ class _InsetSheetState extends State<_InsetSheet> {
                         ),
                         IconButton(
                           tooltip: label,
-                          onPressed: _toggle,
+                          onPressed: keyboardOpen ? null : _toggle,
                           icon: Icon(
-                            _expanded
+                            expanded
                                 ? Icons.keyboard_arrow_down
                                 : Icons.keyboard_arrow_up,
                           ),

@@ -98,6 +98,7 @@ class SettingsSwitchRow extends StatelessWidget {
       icon: icon,
       title: title,
       subtitle: subtitle,
+      onTap: () => onChanged(!value),
       trailing: Semantics(
         label: title,
         child: Switch.adaptive(value: value, onChanged: onChanged),

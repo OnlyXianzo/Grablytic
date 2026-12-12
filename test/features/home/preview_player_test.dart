@@ -113,6 +113,7 @@ void main() {
         expect(find.text('Preview Stream'), findsOneWidget);
         await tester.tap(find.byTooltip('Close'));
         await tester.pumpAndSettle();
+        expect(find.byTooltip('Close'), findsNothing);
         // Download button must remain completely unblocked
         expect(find.text('Download Now'), findsOneWidget);
       },
@@ -152,6 +153,7 @@ void main() {
         expect(find.text('Playback unavailable'), findsOneWidget);
         await tester.tap(find.byTooltip('Close'));
         await tester.pumpAndSettle();
+        expect(find.byTooltip('Close'), findsNothing);
         // Download button must remain completely visible and usable
         expect(find.text('Download Now'), findsOneWidget);
       },

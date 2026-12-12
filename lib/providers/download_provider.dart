@@ -655,6 +655,11 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
         ),
       );
     } else if (eventType == 'paused') {
+      if (state.any((d) => d.id == downloadId && d.status == 'cancelling')) {
+        // The worker closed its slot for pause before receiving cancellation.
+        handleProgressEvent({...event, 'event': 'cancelled'});
+        return;
+      }
       final downloaded = (event['downloaded_bytes'] as num?)?.toInt();
       final total = (event['total_bytes'] as num?)?.toInt();
       final item = _applyTerminal(downloadId, (d) {
@@ -1408,7 +1413,6 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       });
       return;
     }
-    if (state.any((d) => d.id == id && d.status == 'pausing')) return;
     // Honest intermediate — the worker may still be winding down
     // (extractor/merge/socket/aria2c are hook-blind). The terminal
     // 'cancelled' event finalizes this; error fields are set there, not here.

@@ -124,10 +124,12 @@ class _DownloadLogSheetState extends ConsumerState<DownloadLogSheet> {
         if (diskEntries.length >= maxDiskEntries) break;
       }
       if (mounted) {
+        diskEntries.sort((a, b) => a.timestamp.compareTo(b.timestamp));
         setState(() {
           _diskFallbackEntries = diskEntries;
           _isLoadingDisk = false;
         });
+        _scrollToBottom();
       }
     } catch (_) {
       if (mounted) setState(() => _isLoadingDisk = false);
@@ -191,7 +193,7 @@ class _DownloadLogSheetState extends ConsumerState<DownloadLogSheet> {
     // and cheaper; the full log stays available via scrollback/copy.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _autoScroll && _scrollController.hasClients) {
-        _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+        _scrollController.jumpTo(_scrollController.position.minScrollExtent);
       }
     });
   }
@@ -287,16 +289,17 @@ class _DownloadLogSheetState extends ConsumerState<DownloadLogSheet> {
                           if (event is ScrollUpdateNotification &&
                                   event.dragDetails != null ||
                               event is UserScrollNotification) {
-                            _autoScroll = event.metrics.extentAfter < 32;
+                            _autoScroll = event.metrics.extentBefore < 32;
                           }
                           return false;
                         },
                         child: ListView.builder(
                           controller: _scrollController,
+                          reverse: true,
                           padding: const EdgeInsets.all(GrablyticSpacing.md),
                           itemCount: entries.length,
                           itemBuilder: (context, index) {
-                            final entry = entries[index];
+                            final entry = entries[entries.length - 1 - index];
                             final time = entry.timestamp
                                 .toLocal()
                                 .toIso8601String()

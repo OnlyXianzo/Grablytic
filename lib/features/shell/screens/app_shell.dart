@@ -150,8 +150,9 @@ class _AppShellState extends ConsumerState<AppShell>
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final text = data?.text?.trim();
-      if (text == null || text.isEmpty || text == _lastInspectedClipboardText)
+      if (text == null || text.isEmpty || text == _lastInspectedClipboardText) {
         return;
+      }
       // Extract first URL via importer (handles shortcodes, csv quirks) or fallback to raw URL.
       String? candidate;
       final links = extractLinks(text);

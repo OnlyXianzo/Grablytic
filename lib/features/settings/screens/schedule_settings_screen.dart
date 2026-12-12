@@ -1,3 +1,4 @@
+import '../../../core/theme/text_styles.dart';
 import '../widgets/settings_components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,10 +21,7 @@ class ScheduleSettingsScreen extends ConsumerWidget {
       appBar: AppBar(
         title: Text(
           'Download Schedule',
-          style: TextStyle(
-            fontFamily: 'InstrumentSans',
-            fontWeight: FontWeight.w600,
-          ),
+          style: Theme.of(context).textTheme.sectionHeading,
         ),
       ),
       body: SafeArea(
@@ -86,7 +84,6 @@ class ScheduleSettingsScreen extends ConsumerWidget {
                       label: Text(
                         _dayLabels[i],
                         style: TextStyle(
-                          fontFamily: 'InstrumentSans',
                           fontWeight: selected
                               ? FontWeight.w600
                               : FontWeight.normal,

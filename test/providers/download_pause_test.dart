@@ -8,6 +8,7 @@ class _PauseEngine extends MockEngineService {
   final bool acceptPause;
   final bool acceptResume;
   String? resumedId;
+  String? cancelledId;
   Map<String, dynamic>? resumedConfig;
 
   @override
@@ -15,6 +16,12 @@ class _PauseEngine extends MockEngineService {
     'success': acceptPause,
     'pausing': acceptPause,
   };
+
+  @override
+  Future<Map<String, dynamic>> cancelDownload(String downloadId) async {
+    cancelledId = downloadId;
+    return {'success': true};
+  }
 
   @override
   Future<Map<String, dynamic>> startDownload({
@@ -116,4 +123,19 @@ void main() {
       expect(notifier.state.single.errorType, 'ERROR_QUEUE_FULL');
     },
   );
+
+  test('cancel overrides a pause that is waiting for a checkpoint', () async {
+    final engine = _PauseEngine();
+    final notifier = _active(engine);
+    addTearDown(notifier.dispose);
+    addTearDown(engine.dispose);
+
+    await notifier.pauseDownload('media');
+    notifier.cancelDownload('media');
+    expect(engine.cancelledId, 'media');
+    expect(notifier.state.single.status, 'cancelling');
+
+    _paused(notifier);
+    expect(notifier.state.single.status, 'cancelled');
+  });
 }

@@ -1598,15 +1598,13 @@ class _Aria2cSpeedFieldState extends State<_Aria2cSpeedField> {
             width: 100,
             child: TextField(
               controller: _controller,
-              style: TextStyle(
-                fontSize: 14,
+              style: textTheme.mono.copyWith(
                 color: widget.colorScheme.onSurface,
               ),
               decoration: InputDecoration(
                 hintText: 'Unlimited',
-                hintStyle: TextStyle(
+                hintStyle: textTheme.mono.copyWith(
                   color: widget.colorScheme.onSurfaceVariant,
-                  fontSize: 14,
                 ),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),
