@@ -633,8 +633,12 @@ open class MainActivity : FlutterActivity() {
                         val speed = event.optLong("speed", 0)
                         val percent = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 99) else -1
                         DownloadService.update(
-                            appContext, id, percent,
-                            speedBps = speed, downloadedBytes = downloaded, totalBytes = total,
+                            appContext,
+                            id,
+                            percent,
+                            speedBps = speed,
+                            downloadedBytes = downloaded,
+                            totalBytes = total,
                         )
                     }
                     "postprocessing" -> {
