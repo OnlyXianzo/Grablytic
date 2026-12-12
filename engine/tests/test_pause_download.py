@@ -23,7 +23,8 @@ def test_pause_and_resume_native_http_reuses_partial_bytes(tmp_path, monkeypatch
     terminal = queue.Queue()
 
     class Callback:
-        def onEvent(self, payload):
+        @staticmethod
+        def onEvent(payload):
             event = json.loads(payload)
             if event.get("event") in {"paused", "finished", "cancelled", "error"}:
                 terminal.put(event)
@@ -53,7 +54,7 @@ def test_pause_and_resume_native_http_reuses_partial_bytes(tmp_path, monkeypatch
                 pass
 
         def log_message(self, *_args):
-            pass
+            """Keep the fixture server quiet during test runs."""
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)

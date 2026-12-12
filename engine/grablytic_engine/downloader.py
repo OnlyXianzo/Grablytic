@@ -1658,10 +1658,10 @@ class _DownloadPaused(KeyboardInterrupt):
     """Unwind yt-dlp so its native HTTP downloader closes the partial file."""
 
 
-def _check_transfer_pause(download_id, progress, opts, cancel) -> None:
+def _is_resumable_http_transfer(progress: dict) -> bool:
     info = progress.get("info_dict") or {}
     temporary = progress.get("tmpfilename")
-    can_pause = (
+    return (
         progress.get("status") == "downloading"
         and info.get("protocol") in {"http", "https"}
         and not info.get("is_live")
@@ -1669,6 +1669,12 @@ def _check_transfer_pause(download_id, progress, opts, cancel) -> None:
         and isinstance(temporary, str)
         and temporary.endswith(".part")
         and temporary != progress.get("filename")
+    )
+
+
+def _check_transfer_pause(download_id, progress, opts, cancel) -> None:
+    can_pause = (
+        _is_resumable_http_transfer(progress)
         and opts.get("continuedl", True)
         and not opts.get("external_downloader")
     )
