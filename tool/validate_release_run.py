@@ -689,8 +689,8 @@ def _gh_api_json(
 
 
 def _gh_api_download_to_file(endpoint: str, dest_path: Path) -> None:
-    """Stream binary output from `gh api` to `dest_path`."""
-    with open(dest_path, "wb") as fh:
+    """Stream binary output from `gh api` to `release-download.bin`."""
+    with open("release-download.bin", "wb") as fh:
         subprocess.run(
             ["gh", "api", endpoint],
             stdout=fh,
