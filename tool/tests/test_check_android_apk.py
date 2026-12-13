@@ -68,10 +68,13 @@ def test_universal_apk_must_not_bundle_deno_for_armv7(tmp_path):
 
 def test_wrong_abi_set_is_reported(tmp_path):
     apk = tmp_path / "arm64-node.apk"
-    _write_apk(apk, {
-        "arm64-v8a": {"ffmpeg", "node"},
-        "x86_64": {"ffmpeg", "node"},
-    })
+    _write_apk(
+        apk,
+        {
+            "arm64-v8a": {"ffmpeg", "node"},
+            "x86_64": {"ffmpeg", "node"},
+        },
+    )
 
     errors = check_apk(apk, "arm64-node")
     assert any("expected ABI directories" in error for error in errors)

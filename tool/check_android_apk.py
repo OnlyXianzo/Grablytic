@@ -66,9 +66,7 @@ def check_apk(apk_path: Path, variant: str) -> list[str]:
                         f"{sorted(present)}"
                     )
         present_files = {
-            name.rsplit("/", 1)[-1]
-            for name in names
-            if name.startswith(f"lib/{abi}/")
+            name.rsplit("/", 1)[-1] for name in names if name.startswith(f"lib/{abi}/")
         }
         missing = required - present_files
         if missing:
