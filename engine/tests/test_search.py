@@ -3,40 +3,48 @@ import grablytic_engine.search as search_mod
 
 
 class TestBuildSearchUrl:
-    def test_youtube_default(self):
+    @staticmethod
+    def test_youtube_default():
         url = _build_search_url("never gonna give you up", "youtube", 20)
         assert url == "ytsearch20:never gonna give you up"
 
-    def test_soundcloud(self):
+    @staticmethod
+    def test_soundcloud():
         url = _build_search_url("chillhop essentials", "soundcloud", 10)
         assert url == "scsearch10:chillhop essentials"
 
-    def test_empty_site_defaults_to_youtube(self):
+    @staticmethod
+    def test_empty_site_defaults_to_youtube():
         url = _build_search_url("jazz piano", "", 15)
         assert url == "ytsearch15:jazz piano"
 
-    def test_trims_query_whitespace(self):
+    @staticmethod
+    def test_trims_query_whitespace():
         url = _build_search_url("  ambient space  ", "youtube", 5)
         assert url == "ytsearch5:ambient space"
 
 
 class TestSearch:
-    def test_empty_query_returns_error(self):
+    @staticmethod
+    def test_empty_query_returns_error():
         res = search("")
         assert res["success"] is False
         assert res["error_type"] == "ERROR_INVALID_PARAM"
 
-    def test_whitespace_query_returns_error(self):
+    @staticmethod
+    def test_whitespace_query_returns_error():
         res = search("   ")
         assert res["success"] is False
         assert res["error_type"] == "ERROR_INVALID_PARAM"
 
-    def test_none_query_returns_error(self):
+    @staticmethod
+    def test_none_query_returns_error():
         res = search(None)
         assert res["success"] is False
         assert res["error_type"] == "ERROR_INVALID_PARAM"
 
-    def test_excessive_query_length_returns_error(self):
+    @staticmethod
+    def test_excessive_query_length_returns_error():
         long_query = "a" * 501
         res = search(long_query)
         assert res["success"] is False
@@ -80,7 +88,8 @@ class TestSearch:
             def __exit__(self, *args):
                 pass
 
-            def extract_info(self, url, download=False):
+            @staticmethod
+            def extract_info(url, download=False):
                 assert url == "ytsearch20:rick astley"
                 return {
                     "_type": "playlist",

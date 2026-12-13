@@ -383,8 +383,8 @@ class TestQueueForwarding:
         logger = EngineLogger("test")
 
         class BrokenQueue(queue.Queue[dict[str, Any]]):
+            @staticmethod
             def put(
-                self,
                 item: dict[str, Any],
                 block: bool = True,
                 timeout: float | None = None,

@@ -320,10 +320,12 @@ class TestDownloadPathsAndFFmpegSafety:
             def __init__(self, opts):
                 captured_opts.update(opts)
 
-            def add_progress_hook(self, hook):
+            @staticmethod
+            def add_progress_hook(hook):
                 pass
 
-            def download(self, urls):
+            @staticmethod
+            def download(urls):
                 return 0
 
         monkeypatch.setattr(dl_mod, "YoutubeDL", FakeYDL)

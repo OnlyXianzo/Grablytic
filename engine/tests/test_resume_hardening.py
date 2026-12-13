@@ -6,7 +6,8 @@ from grablytic_engine.resume import (
 
 
 class TestResumeHardening:
-    def test_report_resume_attempt_accepts_output_dir(self, tmp_path, monkeypatch):
+    @staticmethod
+    def test_report_resume_attempt_accepts_output_dir(tmp_path, monkeypatch):
         from grablytic_engine import paths
 
         cache_dir = tmp_path / "cache"
@@ -38,7 +39,8 @@ class TestResumeHardening:
         assert not (output_dir / "resume_attempts.json").exists()
         assert (data_dir / "resume_attempts.json").exists()
 
-    def test_scan_finds_sibling_info_json_for_split_streams(self, tmp_path):
+    @staticmethod
+    def test_scan_finds_sibling_info_json_for_split_streams(tmp_path):
         target_dir = tmp_path / "downloads"
         target_dir.mkdir()
 
@@ -49,10 +51,12 @@ class TestResumeHardening:
 
         info_file = target_dir / "Awesome_Song.info.json"
         info_file.write_text(
-            json.dumps({
-                "webpage_url": "https://www.youtube.com/watch?v=awesome123",
-                "title": "Awesome Song",
-            }),
+            json.dumps(
+                {
+                    "webpage_url": "https://www.youtube.com/watch?v=awesome123",
+                    "title": "Awesome Song",
+                }
+            ),
             encoding="utf-8",
         )
 
@@ -63,7 +67,8 @@ class TestResumeHardening:
         assert cand["filename"] == "Awesome_Song.f137.mp4.part"
         assert cand["likely_url"] == "https://www.youtube.com/watch?v=awesome123"
 
-    def test_scan_prefers_original_url_over_expiring_cdn_url(self, tmp_path):
+    @staticmethod
+    def test_scan_prefers_original_url_over_expiring_cdn_url(tmp_path):
         target_dir = tmp_path / "downloads"
         target_dir.mkdir()
 
@@ -72,10 +77,12 @@ class TestResumeHardening:
 
         info_file = target_dir / "clip.info.json"
         info_file.write_text(
-            json.dumps({
-                "url": "https://rr3---sn-4g5ednss.googlevideo.com/videoplayback?expire=123",
-                "original_url": "https://youtu.be/short123",
-            }),
+            json.dumps(
+                {
+                    "url": "https://rr3---sn-4g5ednss.googlevideo.com/videoplayback?expire=123",
+                    "original_url": "https://youtu.be/short123",
+                }
+            ),
             encoding="utf-8",
         )
 

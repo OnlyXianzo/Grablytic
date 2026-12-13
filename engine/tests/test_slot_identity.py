@@ -32,16 +32,26 @@ def _engine_env(tmp_path, monkeypatch):
     ffmpeg.write_text("#!/bin/sh\nexit 0\n")
     import os as _os
     import stat as _stat
+
     _os.chmod(str(ffmpeg), _os.stat(str(ffmpeg)).st_mode | _stat.S_IXUSR)
 
     import grablytic_engine.paths as _paths_mod
+
     saved_paths = dict(_paths_mod._paths)
-    _paths_mod._paths.update({
-        "data_dir": str(tmp_path), "output_dir": str(tmp_path),
-        "cache_dir": str(tmp_path), "ffmpeg_path": str(ffmpeg),
-        "aria2c_path": None, "deno_path": None, "nodejs_path": None,
-        "po_token": None, "cookies_path": None, "ffmpeg_ld_path": None,
-    })
+    _paths_mod._paths.update(
+        {
+            "data_dir": str(tmp_path),
+            "output_dir": str(tmp_path),
+            "cache_dir": str(tmp_path),
+            "ffmpeg_path": str(ffmpeg),
+            "aria2c_path": None,
+            "deno_path": None,
+            "nodejs_path": None,
+            "po_token": None,
+            "cookies_path": None,
+            "ffmpeg_ld_path": None,
+        }
+    )
     dl_mod._active_downloads.clear()
     dl_mod._pending_queue.clear()
 
@@ -53,7 +63,8 @@ def _engine_env(tmp_path, monkeypatch):
         def add_progress_hook(self, fn):
             self.hooks.append(fn)
 
-        def download(self, urls):
+        @staticmethod
+        def download(urls):
             gate.wait(timeout=30)  # wedge until the test releases
 
     monkeypatch.setattr(dl_mod, "YoutubeDL", FakeYDL)
@@ -63,9 +74,14 @@ def _engine_env(tmp_path, monkeypatch):
         gate.set()
         deadline = time.time() + 10
         while time.time() < deadline:
-            live = [i for i in dl_mod._active_downloads.values()
-                    if (i.get("thread") is not None
-                        and getattr(i["thread"], "is_alive", lambda: False)())]
+            live = [
+                i
+                for i in dl_mod._active_downloads.values()
+                if (
+                    i.get("thread") is not None
+                    and getattr(i["thread"], "is_alive", lambda: False)()
+                )
+            ]
             if not live:
                 break
             time.sleep(0.05)
@@ -194,7 +210,8 @@ def test_watchdog_does_not_close_reused_slot(_engine_env, monkeypatch):
     state = {}
 
     class SwapOnJoinThread:
-        def join(self, timeout=None):
+        @staticmethod
+        def join(timeout=None):
             fresh_q = _queue.Queue()
             with dl_mod._downloads_lock:
                 dl_mod._active_downloads["wd-1"] = {
@@ -209,7 +226,8 @@ def test_watchdog_does_not_close_reused_slot(_engine_env, monkeypatch):
                 }
             state["fresh_q"] = fresh_q
 
-        def is_alive(self):
+        @staticmethod
+        def is_alive():
             return True  # still wedged from the watchdog's view
 
     dl_mod._start_cancel_watchdog("wd-1", SwapOnJoinThread())

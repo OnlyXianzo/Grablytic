@@ -143,7 +143,8 @@ def test_gate_respects_the_bridge_floor(monkeypatch):
     delivered = []
 
     class _Sink:
-        def onEvent(self, payload):
+        @staticmethod
+        def onEvent(payload):
             delivered.append(payload)
 
     log.set_event_callback(_Sink())

@@ -2,48 +2,60 @@ from grablytic_engine.playlist import detect_channel, detect_playlist
 
 
 class TestDetectPlaylist:
-    def test_youtube_playlist_list_param(self):
+    @staticmethod
+    def test_youtube_playlist_list_param():
         assert detect_playlist("https://youtube.com/watch?v=abc&list=PLxyz") is True
 
-    def test_youtube_playlist_path(self):
+    @staticmethod
+    def test_youtube_playlist_path():
         assert detect_playlist("https://youtube.com/playlist?list=PLxyz") is True
 
-    def test_youtube_channel(self):
+    @staticmethod
+    def test_youtube_channel():
         # A channel is NOT a playlist: it is a stream of every video the
         # channel has ever posted.
         assert detect_playlist("https://youtube.com/channel/UCxyz") is False
         assert detect_channel("https://youtube.com/channel/UCxyz") is True
 
-    def test_youtube_custom_url(self):
+    @staticmethod
+    def test_youtube_custom_url():
         assert detect_playlist("https://youtube.com/c/ChannelName") is False
         assert detect_channel("https://youtube.com/c/ChannelName") is True
 
-    def test_youtube_handle(self):
+    @staticmethod
+    def test_youtube_handle():
         assert detect_playlist("https://youtube.com/@ChannelName") is False
         assert detect_channel("https://youtube.com/@ChannelName") is True
 
-    def test_youtube_user(self):
+    @staticmethod
+    def test_youtube_user():
         assert detect_playlist("https://youtube.com/user/username") is False
         assert detect_channel("https://youtube.com/user/username") is True
 
-    def test_single_video_not_playlist(self):
+    @staticmethod
+    def test_single_video_not_playlist():
         assert detect_playlist("https://youtube.com/watch?v=dQw4w9WgXcQ") is False
 
-    def test_shortened_url_not_playlist(self):
+    @staticmethod
+    def test_shortened_url_not_playlist():
         assert detect_playlist("https://youtu.be/dQw4w9WgXcQ") is False
 
-    def test_twitter_url_not_playlist(self):
+    @staticmethod
+    def test_twitter_url_not_playlist():
         assert detect_playlist("https://twitter.com/username/status/123") is False
 
-    def test_generic_url_not_playlist(self):
+    @staticmethod
+    def test_generic_url_not_playlist():
         assert detect_playlist("https://example.com/video.mp4") is False
 
-    def test_sets_url(self):
+    @staticmethod
+    def test_sets_url():
         assert detect_playlist("https://example.com/sets/abc") is True
 
 
 class TestGetPlaylistInfo:
-    def test_generator_entries_and_none_filtering(self, monkeypatch):
+    @staticmethod
+    def test_generator_entries_and_none_filtering(monkeypatch):
         from grablytic_engine.playlist import get_playlist_info
         import grablytic_engine.playlist as pl_mod
 
@@ -64,7 +76,8 @@ class TestGetPlaylistInfo:
             def __exit__(self, *args):
                 pass
 
-            def extract_info(self, url, download=False):
+            @staticmethod
+            def extract_info(url, download=False):
                 return {
                     "_type": "playlist",
                     "title": "My Test Playlist",
@@ -85,7 +98,8 @@ class TestGetPlaylistInfo:
         # Test webpage_url
         assert res["entries"][2]["url"] == "https://youtube.com/watch?v=123"
 
-    def test_thumbnail_and_playlist_index_handling(self, monkeypatch):
+    @staticmethod
+    def test_thumbnail_and_playlist_index_handling(monkeypatch):
         from grablytic_engine.playlist import get_playlist_info
         import grablytic_engine.playlist as pl_mod
 
@@ -115,7 +129,8 @@ class TestGetPlaylistInfo:
             def __exit__(self, *args):
                 pass
 
-            def extract_info(self, url, download=False):
+            @staticmethod
+            def extract_info(url, download=False):
                 return {
                     "_type": "playlist",
                     "title": "Index Test",
@@ -136,7 +151,8 @@ class TestGetPlaylistInfo:
 
 
 class TestBuildPlaylistItems:
-    def test_passthrough_is_1_based(self):
+    @staticmethod
+    def test_passthrough_is_1_based():
         # yt-dlp playlist_items is 1-indexed (PlaylistEntries[1:10] => 0..9),
         # matching the `index` values get_playlist_info reports — no 0→1
         # adjustment. "2,4,7" must download exactly the 2nd/4th/7th entries.
@@ -144,7 +160,8 @@ class TestBuildPlaylistItems:
 
         assert build_playlist_items([2, 4, 7]) == "2,4,7"
 
-    def test_produced_string_round_trips_through_ytdlp_parser(self):
+    @staticmethod
+    def test_produced_string_round_trips_through_ytdlp_parser():
         # The built string must select exactly the requested entries when
         # yt-dlp itself parses it (guards 0-vs-1-index regressions).
         from yt_dlp.utils import PlaylistEntries
@@ -154,17 +171,20 @@ class TestBuildPlaylistItems:
         kinds = list(PlaylistEntries.parse_playlist_items(spec))
         assert kinds == [1, 3, 5]
 
-    def test_dedupes_keeps_order(self):
+    @staticmethod
+    def test_dedupes_keeps_order():
         from grablytic_engine.playlist import build_playlist_items
 
         assert build_playlist_items([3, 1, 3, 2]) == "3,1,2"
 
-    def test_empty_returns_empty(self):
+    @staticmethod
+    def test_empty_returns_empty():
         from grablytic_engine.playlist import build_playlist_items
 
         assert build_playlist_items([]) == ""
 
-    def test_invalid_indices_raise(self):
+    @staticmethod
+    def test_invalid_indices_raise():
         import pytest
         from grablytic_engine.playlist import build_playlist_items
 
@@ -172,7 +192,8 @@ class TestBuildPlaylistItems:
             with pytest.raises(ValueError):
                 build_playlist_items([1, bad])
 
-    def test_unavailable_entries_are_marked(self, monkeypatch):
+    @staticmethod
+    def test_unavailable_entries_are_marked(monkeypatch):
         from grablytic_engine.playlist import get_playlist_info
         import grablytic_engine.playlist as pl_mod
 
@@ -197,7 +218,8 @@ class TestBuildPlaylistItems:
             def __exit__(self, *args):
                 pass
 
-            def extract_info(self, url, download=False):
+            @staticmethod
+            def extract_info(url, download=False):
                 return {"title": "P", "entries": sample_generator()}
 
         monkeypatch.setattr(pl_mod, "YoutubeDL", MockYDL)

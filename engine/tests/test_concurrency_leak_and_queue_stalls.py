@@ -26,11 +26,16 @@ def _reset():
 
 class _NoopThread:
     """Thread double that does not run."""
+
     def __init__(self, *args, **kwargs):
         pass
-    def start(self):
+
+    @staticmethod
+    def start():
         pass
-    def is_alive(self):
+
+    @staticmethod
+    def is_alive():
         return False
 
 
@@ -61,18 +66,26 @@ def test_cancel_inactive_worker_frees_slot_and_emits_terminal(monkeypatch):
         # INVARIANT 1: Slot for leak-1 must be closed (finished_at stamped)
         info1 = dl_mod._active_downloads.get("leak-1")
         assert info1 is not None
-        assert info1.get("finished_at") is not None, "finished_at not stamped; slot permanently leaked!"
+        assert info1.get("finished_at") is not None, (
+            "finished_at not stamped; slot permanently leaked!"
+        )
 
         # INVARIANT 2: Terminal cancelled event must be delivered to result_queue
         res_q = info1.get("result_queue")
         assert res_q is not None
-        assert not res_q.empty(), "Terminal cancelled event was never emitted to result_queue!"
+        assert not res_q.empty(), (
+            "Terminal cancelled event was never emitted to result_queue!"
+        )
         event = res_q.get_nowait()
         assert event.get("error_type") == "ERROR_CANCELLED"
 
         # INVARIANT 3: leak-2 must have been promoted by _pump_queue() automatically
-        assert len(dl_mod._pending_queue) == 0, "Pending queue was not pumped after cancel of inactive worker!"
-        assert "leak-2" in dl_mod._active_downloads, "leak-2 was not promoted to _active_downloads!"
+        assert len(dl_mod._pending_queue) == 0, (
+            "Pending queue was not pumped after cancel of inactive worker!"
+        )
+        assert "leak-2" in dl_mod._active_downloads, (
+            "leak-2 was not promoted to _active_downloads!"
+        )
     finally:
         _reset()
 
@@ -113,7 +126,9 @@ def test_spawn_thread_exception_unwinds_slot_and_emits_error(monkeypatch):
     class _FailingThread:
         def __init__(self, *args, **kwargs):
             pass
-        def start(self):
+
+        @staticmethod
+        def start():
             raise RuntimeError("can't start new thread")
 
     monkeypatch.setattr(dl_mod.threading, "Thread", _FailingThread)
@@ -125,7 +140,9 @@ def test_spawn_thread_exception_unwinds_slot_and_emits_error(monkeypatch):
         # But if fail-1 fails during spawn, fail-1 must not leak slot!
         info = dl_mod._active_downloads.get("fail-1")
         assert info is not None
-        assert info.get("finished_at") is not None, "Failed thread spawn left slot unclosed!"
+        assert info.get("finished_at") is not None, (
+            "Failed thread spawn left slot unclosed!"
+        )
         res_q = info.get("result_queue")
         assert not res_q.empty(), "No error event emitted on thread spawn failure!"
         ev = res_q.get_nowait()
@@ -212,4 +229,3 @@ def test_pre_spawn_cancel_in_spawn_thread_pumps_queue(monkeypatch):
         assert info.get("finished_at") is not None
     finally:
         _reset()
-
