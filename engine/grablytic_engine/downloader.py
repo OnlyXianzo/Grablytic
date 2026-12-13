@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from grablytic_engine.ytdlp_network import GuardedYoutubeDL as YoutubeDL
 
+from grablytic_engine.download_checkpoint import DownloadCheckpoint
 from grablytic_engine.opts_builder import build_ydl_opts
 from grablytic_engine.errors import classify_error, GrablyticError
 from grablytic_engine.hooks import (
@@ -1718,6 +1719,9 @@ def _run_download_attempts(
     event_callback,
     safe_url: str,
 ):
+    checkpoint = DownloadCheckpoint.for_job(
+        get_paths().get("data_dir"), url, download_id, config, opts
+    )
     attempts_made = 0
     while True:
         attempts_made += 1
@@ -1739,10 +1743,14 @@ def _run_download_attempts(
             ydl = YoutubeDL(
                 {
                     **opts,
+                    "_grablytic_checkpoint": checkpoint,
                     "progress_hooks": [control_hook, *opts.get("progress_hooks", [])],
                 }
             )
             ydl.download([url])
+            recovered = getattr(ydl, "recovered_output", None)
+            if recovered and not ydl_logger.output_files:
+                ydl_logger.output_files.append(recovered)
         except Exception as exc:
             error = classify_error(exc)
             if _maybe_retry_transient(error, attempts_made, cancel, download_id):
