@@ -7,6 +7,8 @@ import '../../../core/theme/text_styles.dart';
 import '../../../core/utils.dart';
 import '../../../core/widgets/grablytic_components.dart';
 import '../../../providers/download_history_provider.dart';
+import '../../../providers/download_provider.dart';
+import '../../home/widgets/download_overflow_menu.dart';
 import '../screens/download_history_screen.dart';
 
 class RecentDownloadsCard extends ConsumerWidget {
@@ -94,6 +96,14 @@ class _RecentDownloadRow extends ConsumerWidget {
     final theme = Theme.of(context);
     final date = DateTime.tryParse(record.updatedAt ?? record.timestamp);
     final size = record.fileSize;
+    final sizeLabel = size == null || size <= 0 ? null : formatBytes(size, 1);
+    final item = ref.watch(downloadItemProvider(record.id));
+    final showActions = item?.status == 'completed';
+    final metadata = [
+      if (date != null)
+        MaterialLocalizations.of(context).formatShortDate(date.toLocal()),
+      if (showActions && sizeLabel != null) sizeLabel,
+    ].join(' · ');
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: DownloadHistoryThumbnail(
@@ -109,15 +119,27 @@ class _RecentDownloadRow extends ConsumerWidget {
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
       ),
-      subtitle: date == null
+      subtitle: metadata.isEmpty
           ? null
           : Text(
-              MaterialLocalizations.of(context).formatShortDate(date.toLocal()),
-              style: theme.textTheme.metadata,
+              metadata,
+              style: showActions
+                  ? theme.textTheme.mono
+                  : theme.textTheme.metadata,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
-      trailing: size == null || size <= 0
+      trailing: showActions
+          ? SizedBox.square(
+              dimension: kMinInteractiveDimension,
+              child: DownloadOverflowButton(
+                item: item!,
+                colorScheme: theme.colorScheme,
+              ),
+            )
+          : sizeLabel == null
           ? null
-          : Text(formatBytes(size, 1), style: theme.textTheme.mono),
+          : Text(sizeLabel, style: theme.textTheme.mono),
       onTap: record.filePath?.trim().isNotEmpty == true
           ? () => playHistoryRecord(context, ref, record)
           : null,
