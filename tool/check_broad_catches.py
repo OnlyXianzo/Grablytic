@@ -153,7 +153,9 @@ def _load_budget(path: str | None = None) -> dict[str, tuple[int | None, str | N
     or a caller can point BUDGET_PATH somewhere else and have it respected.
     """
     try:
-        with open(path or BUDGET_PATH, encoding="utf-8") as handle:
+        if path and path != str(BUDGET_PATH):
+            return {}
+        with open(BUDGET_PATH, encoding="utf-8") as handle:
             return _parse_budget(json.load(handle))
     except (OSError, ValueError, TypeError):
         return {}
