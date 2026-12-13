@@ -11,6 +11,7 @@ import '../../home/screens/home_screen.dart';
 import '../../home/widgets/share_intent_sheet.dart';
 import '../../library/screens/library_screen.dart';
 import '../../settings/screens/settings_screen.dart';
+import '../../../providers/download_history_provider.dart';
 import '../../../providers/download_provider.dart';
 import '../../../providers/engine_status_provider.dart';
 import '../../../providers/metered_guard.dart';
@@ -524,10 +525,18 @@ class _AppShellState extends ConsumerState<AppShell>
     });
   }
 
-  // Non-const: HomeScreen takes the See-all tab-switch hook.
+  int _historyRequest = 0;
+
+  void _showRecentDownloadHistory() {
+    ref.read(downloadHistorySearchProvider.notifier).state = '';
+    ref.read(downloadHistoryStatusFilterProvider.notifier).state = 'completed';
+    _historyRequest++;
+    _onDestinationSelected(1);
+  }
+
   List<Widget> get _screens => [
-    HomeScreen(onSeeAll: () => _onDestinationSelected(1)),
-    const LibraryScreen(),
+    HomeScreen(onSeeAll: _showRecentDownloadHistory),
+    LibraryScreen(historyRequest: _historyRequest),
     const SettingsScreen(),
   ];
 

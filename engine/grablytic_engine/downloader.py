@@ -7,6 +7,10 @@ import uuid
 from collections import deque
 from datetime import datetime, timezone
 
+from yt_dlp.downloader import external as yt_external
+from yt_dlp.postprocessor import ffmpeg as yt_ffmpeg
+from yt_dlp.utils import Popen
+
 from grablytic_engine.ytdlp_network import GuardedYoutubeDL as YoutubeDL
 
 from grablytic_engine.opts_builder import build_ydl_opts
@@ -109,6 +113,69 @@ def _current_cancel_event():
 
 def _set_current_cancel_event(event) -> None:
     _cancel_ctx.event = event
+
+
+class DownloadCancelEvent(threading.Event):
+    """Stops the native children owned by one download worker."""
+
+    def __init__(self):
+        super().__init__()
+        self._lock = threading.Lock()
+        self._processes = set()
+
+    def register(self, process):
+        with self._lock:
+            self._processes.add(process)
+            if self.is_set():
+                self._kill(process)
+
+    def unregister(self, process):
+        with self._lock:
+            self._processes.discard(process)
+
+    def set(self):
+        super().set()
+        with self._lock:
+            for process in self._processes:
+                self._kill(process)
+
+    @staticmethod
+    def _kill(process):
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+        except OSError as error:
+            log.warn(f"Could not stop download subprocess ({type(error).__name__})")
+
+
+class _DownloadPopen(Popen):
+    """Scope process tracking to synchronous yt-dlp download and merge calls."""
+
+    def __init__(self, *args, **kwargs):
+        event = _current_cancel_event()
+        self._cancel = event if isinstance(event, DownloadCancelEvent) else None
+        if self._cancel is not None and self._cancel.is_set():
+            raise KeyboardInterrupt("Download cancelled by user")
+        super().__init__(*args, **kwargs)
+        if self._cancel is not None:
+            self._cancel.register(self)
+
+    def __exit__(self, exc_type, exc, traceback):
+        try:
+            result = super().__exit__(exc_type, exc, traceback)
+        finally:
+            if self._cancel is not None:
+                self._cancel.unregister(self)
+        if exc_type is None and self._cancel is not None and self._cancel.is_set():
+            raise KeyboardInterrupt("Download cancelled by user")
+        return result
+
+
+# Patch the two synchronous seams rather than the shared yt-dlp Popen class.
+# Other yt-dlp subprocesses can be launched from unrelated helper threads.
+yt_external.Popen = _DownloadPopen
+yt_ffmpeg.Popen = _DownloadPopen
 
 
 def _ffmpeg_gate_acquire(cancel_event=None) -> bool:
@@ -1495,7 +1562,7 @@ def _register_download_worker(
     event_callback,
 ):
     config = coerce_config(config)
-    cancel = cancel_event or threading.Event()
+    cancel = cancel_event or DownloadCancelEvent()
     progress = progress_queue or _queue.Queue(maxsize=_QUEUE_MAXSIZE)
     result = result_queue or _queue.Queue(maxsize=_QUEUE_MAXSIZE)
     with _downloads_lock:
@@ -1729,6 +1796,9 @@ def _run_download_attempts(
         ydl_logger = YDLogger(log, download_id=download_id)
         opts["logger"] = ydl_logger
         try:
+            if cancel.is_set():
+                raise KeyboardInterrupt("Download cancelled by user")
+
             # Run the control hook before reporting progress so a terminal
             # pause cannot be followed by a sample from the same write.
             def control_hook(progress):
@@ -1740,10 +1810,13 @@ def _run_download_attempts(
                 {
                     **opts,
                     "progress_hooks": [control_hook, *opts.get("progress_hooks", [])],
+                    "_grablytic_cancel_event": cancel,
                 }
             )
             ydl.download([url])
         except Exception as exc:
+            if cancel.is_set():
+                raise KeyboardInterrupt("Download cancelled by user") from exc
             error = classify_error(exc)
             if _maybe_retry_transient(error, attempts_made, cancel, download_id):
                 continue
@@ -1757,6 +1830,8 @@ def _run_download_attempts(
             )
             return None
 
+        if cancel.is_set():
+            raise KeyboardInterrupt("Download cancelled by user")
         single_error = _single_item_error(url, opts, config, ydl_logger)
         if single_error is None:
             return attempts_made, ydl_logger
@@ -2125,7 +2200,7 @@ def _new_download_queues() -> tuple:
     return (
         _queue.Queue(maxsize=_QUEUE_MAXSIZE),
         _queue.Queue(maxsize=_QUEUE_MAXSIZE),
-        threading.Event(),
+        DownloadCancelEvent(),
     )
 
 
@@ -2395,9 +2470,9 @@ def cancel_download(download_id: str) -> dict:
 
 # Bound on "cancelling". A worker wedged where no yt-dlp progress hook
 # ever fires again would otherwise leave the UI in "cancelling" forever.
-# CPython threads cannot be killed, and Popen-handle interposition was
-# rejected (yt-dlp helper-thread births misattribute kills across
-# downloads). So on expiry: free the slot (finished_at stamp — the exact
+# CPython threads cannot be killed. Native children in the tracked download
+# and post-processing seams stop at cancel time, but extraction or a blocked
+# socket can still delay worker exit. On expiry: free the slot (finished_at stamp — the exact
 # mechanism of the worker finally-block, keeping _cleanup_loop's invariant)
 # and emit a presumed-stopped terminal. A late real terminal from the worker
 # is benign (Dart treats duplicate cancelled idempotently; res_q leftovers

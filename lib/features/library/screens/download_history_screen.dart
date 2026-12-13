@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/database/download_history_db.dart';
 import '../../../core/engine/engine_provider.dart';
 import '../../../core/theme/text_styles.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/notification_helper.dart';
 import '../../../core/utils/trust_boundary.dart';
 import '../../../core/widgets/skeleton.dart';
@@ -29,8 +30,8 @@ Future<void> playHistoryRecord(
     );
     return;
   }
-  final path = sanitizeEngineFilePath(raw.trim()) ?? raw.trim();
-  if (!File(path).existsSync()) {
+  final path = sanitizeEngineFilePath(raw.trim());
+  if (path == null || !File(path).existsSync()) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -67,9 +68,16 @@ class DownloadHistoryScreen extends ConsumerStatefulWidget {
       _DownloadHistoryScreenState();
 }
 
-class _DownloadHistoryScreenState
-    extends ConsumerState<DownloadHistoryScreen> {
-  final _searchController = TextEditingController();
+class _DownloadHistoryScreenState extends ConsumerState<DownloadHistoryScreen> {
+  late final TextEditingController _searchController;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController(
+      text: ref.read(downloadHistorySearchProvider),
+    );
+  }
 
   @override
   void dispose() {
@@ -121,8 +129,7 @@ class _DownloadHistoryScreenState
       ),
     );
     if (confirmed == true) {
-      await DownloadHistoryDb.instance.delete(id);
-      ref.invalidate(downloadHistoryProvider);
+      await ref.read(downloadHistoryDbProvider).delete(id);
     }
   }
 
@@ -160,6 +167,9 @@ class _DownloadHistoryScreenState
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(downloadHistorySearchProvider, (_, query) {
+      if (query != _searchController.text) _searchController.text = query;
+    });
     final historyAsync = ref.watch(downloadHistoryProvider);
     final searchQuery = ref.watch(downloadHistorySearchProvider).trim();
     final statusFilter = ref.watch(downloadHistoryStatusFilterProvider);
@@ -317,12 +327,14 @@ class _DownloadHistoryScreenState
                 return GridView.builder(
                   key: const ValueKey('history-grid'),
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-                  gridDelegate:
-                      const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount:
+                        MediaQuery.textScalerOf(context).scale(15) > 21 ? 1 : 2,
                     mainAxisSpacing: 12,
                     crossAxisSpacing: 12,
-                    childAspectRatio: 0.72,
+                    mainAxisExtent:
+                        GrablyticSpacing.xxxl * 4 +
+                        MediaQuery.textScalerOf(context).scale(116),
                   ),
                   itemCount: records.length,
                   itemBuilder: (context, index) {
@@ -408,19 +420,19 @@ class _DownloadHistoryScreenState
 /// [DownloadRecord.thumbnailUrl] second, platform icon fallback last.
 /// Local paths pass the [sanitizeEngineFilePath] trust boundary and must
 /// exist on disk; decodes are capped like the Library to avoid scroll jank.
-class _HistoryThumbnail extends StatelessWidget {
+class DownloadHistoryThumbnail extends StatelessWidget {
   final DownloadRecord record;
   final ColorScheme colorScheme;
-  final IconData Function(String?) platformIcon;
+  final IconData Function(String?)? platformIcon;
   final double width;
   final double height;
   final double borderRadius;
   final bool showPlayBadge;
 
-  const _HistoryThumbnail({
+  const DownloadHistoryThumbnail({
     required this.record,
     required this.colorScheme,
-    required this.platformIcon,
+    this.platformIcon,
     required this.width,
     required this.height,
     required this.borderRadius,
@@ -472,9 +484,9 @@ class _HistoryThumbnail extends StatelessWidget {
   }
 
   Widget _fallback() => _ThumbFallback(
-        icon: platformIcon(record.platform),
-        color: colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
-      );
+    icon: platformIcon?.call(record.platform) ?? Icons.video_file_outlined,
+    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
+  );
 
   Widget _fileImage(File file) => RepaintBoundary(
         child: Image.file(
@@ -621,7 +633,7 @@ class _HistoryItem extends ConsumerWidget {
                 onTap: playable
                     ? () => playHistoryRecord(context, ref, record)
                     : null,
-                child: _HistoryThumbnail(
+                child: DownloadHistoryThumbnail(
                   record: record,
                   colorScheme: colorScheme,
                   platformIcon: platformIcon,
@@ -830,19 +842,21 @@ class _HistoryGridCard extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              GestureDetector(
-                key: playable ? Key('history-play-${record.id}') : null,
-                onTap: playable
-                    ? () => playHistoryRecord(context, ref, record)
-                    : null,
-                child: _HistoryThumbnail(
-                  record: record,
-                  colorScheme: colorScheme,
-                  platformIcon: platformIcon,
-                  width: double.infinity,
-                  height: 110,
-                  borderRadius: 8,
-                  showPlayBadge: playable,
+              Expanded(
+                child: GestureDetector(
+                  key: playable ? Key('history-play-${record.id}') : null,
+                  onTap: playable
+                      ? () => playHistoryRecord(context, ref, record)
+                      : null,
+                  child: DownloadHistoryThumbnail(
+                    record: record,
+                    colorScheme: colorScheme,
+                    platformIcon: platformIcon,
+                    width: double.infinity,
+                    height: double.infinity,
+                    borderRadius: 8,
+                    showPlayBadge: playable,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -899,47 +913,70 @@ class _HistoryGridCard extends ConsumerWidget {
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-              Text(
-                formatDate(record.timestamp),
-                style: textTheme.mono.copyWith(
-                  fontSize: 11,
-                  color: colorScheme.outline,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              const Spacer(),
-              Align(
-                alignment: Alignment.centerRight,
-                child: Semantics(
-                  label: 'More options for ${record.title}',
-                  hint: 'Shows Play, View logs, Delete actions',
-                  button: true,
-                  child: PopupMenuButton<String>(
-                    key: Key('history-grid-menu-${record.id}'),
-                    icon: Icon(Icons.more_vert, size: 20, color: colorScheme.outline),
-                    tooltip: 'More options for ${record.title} — shows Play, Logs, Delete',
-                    iconSize: 20,
-                    onSelected: (value) {
-                      switch (value) {
-                        case 'play':
-                          playHistoryRecord(context, ref, record);
-                          break;
-                        case 'logs':
-                          DownloadLogSheet.show(
-                            context,
-                            downloadId: record.id,
-                            title: record.title,
-                            status: record.status,
-                            url: record.url,
-                          );
-                          break;
-                        case 'delete':
-                          onDelete();
-                          break;
-                      }
-                    },
-                    itemBuilder: (ctx) => [
-                      if (playable)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      formatDate(record.timestamp),
+                      style: textTheme.metadata,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Semantics(
+                    label: 'More options for ${record.title}',
+                    hint: 'Shows Play, View logs, Delete actions',
+                    button: true,
+                    child: PopupMenuButton<String>(
+                      key: Key('history-grid-menu-${record.id}'),
+                      icon: Icon(
+                        Icons.more_vert,
+                        size: 20,
+                        color: colorScheme.outline,
+                      ),
+                      tooltip:
+                          'More options for ${record.title} — shows Play, Logs, Delete',
+                      iconSize: 20,
+                      onSelected: (value) {
+                        switch (value) {
+                          case 'play':
+                            playHistoryRecord(context, ref, record);
+                            break;
+                          case 'logs':
+                            DownloadLogSheet.show(
+                              context,
+                              downloadId: record.id,
+                              title: record.title,
+                              status: record.status,
+                              url: record.url,
+                            );
+                            break;
+                          case 'delete':
+                            onDelete();
+                            break;
+                        }
+                      },
+                      itemBuilder: (ctx) => [
+                        if (playable)
+                          PopupMenuItem(
+                            value: 'play',
+                            child: Semantics(
+                              button: true,
+                              label: 'Play ${record.title}',
+                              hint: 'Double tap to play this download',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.play_circle_outline,
+                                    size: 18,
+                                    color: colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text('Play'),
+                                ],
+                              ),
+                            ),
+                          ),
                         PopupMenuItem(
                           value: 'play',
                           child: Semantics(
@@ -965,23 +1002,10 @@ class _HistoryGridCard extends ConsumerWidget {
                             const Text('View logs'),
                           ]),
                         ),
-                      ),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Semantics(
-                          button: true,
-                          label: 'Delete ${record.title}',
-                          hint: 'Double tap to delete this download — swipe to delete also available',
-                          child: Row(children: [
-                            Icon(Icons.delete_outline, size: 18, color: colorScheme.error),
-                            const SizedBox(width: 8),
-                            Text('Delete', style: TextStyle(color: colorScheme.error)),
-                          ]),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
+                ],
               ),
             ],
           ),

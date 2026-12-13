@@ -23,16 +23,18 @@ DownloadRecord _record(
   String? filePath,
   String? thumbnailPath,
   String status = 'completed',
-}) =>
-    DownloadRecord(
-      id: id,
-      url: 'https://instagram.com/p/$id/',
-      title: 'reel $id',
-      platform: 'instagram',
-      status: status,
-      filePath: filePath,
-      thumbnailPath: thumbnailPath,
-    );
+  String? title,
+  String? quality,
+}) => DownloadRecord(
+  id: id,
+  url: 'https://instagram.com/p/$id/',
+  title: title ?? 'reel $id',
+  quality: quality,
+  platform: 'instagram',
+  status: status,
+  filePath: filePath,
+  thumbnailPath: thumbnailPath,
+);
 
 Future<void> _pump(
   WidgetTester tester,
@@ -125,9 +127,36 @@ void main() {
     );
   }
 
+  testWidgets('two-column grid keeps the overflow tap inside a 320dp tile', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final engine = _RecordingEngine();
+    addTearDown(engine.dispose);
+    await _pump(tester, engine, [
+      _record(
+        'long',
+        title: 'A long media title that needs two lines at 320 dp',
+        quality: '1080p',
+        status: 'error',
+      ),
+    ], grid: true);
+    final menu = find.byKey(const Key('history-grid-menu-long'));
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(menu).height, greaterThanOrEqualTo(48));
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(find.text('View logs'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
+  });
+
   group('DownloadHistoryScreen thumbnails + play', () {
-    testWidgets('local thumbnail renders and play opens the file',
-        (tester) async {
+    testWidgets('local thumbnail renders and play opens the file', (
+      tester,
+    ) async {
       final thumb = File('${tmp.path}/thumb.jpg')
         ..writeAsBytesSync([0, 1, 2, 3]);
       final video = File('${tmp.path}/reel.mkv')

@@ -192,3 +192,16 @@ class GuardedYoutubeDL(_YoutubeDL):
         if not filename or filename == "-":
             return filename
         return filename_guard.bound_filename(filename)
+
+    def _check_cancelled(self):
+        event = self.params.get("_grablytic_cancel_event")
+        if event is not None and event.is_set():
+            raise KeyboardInterrupt("Download cancelled by user")
+
+    def urlopen(self, req):
+        self._check_cancelled()
+        return super().urlopen(req)
+
+    def process_info(self, info_dict):
+        self._check_cancelled()
+        return super().process_info(info_dict)

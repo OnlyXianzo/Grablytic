@@ -286,30 +286,48 @@ group('DownloadHistoryDb sweep (singleton)', () {
       DownloadHistoryDb.dbPathForTesting = null;
     });
 
-    test('sweep converts every non-terminal status, leaves terminals alone',
-        () async {
-      const nonTerminal = ['downloading', 'queued', 'pending', 'cancelling'];
-      const terminal = ['completed', 'error', 'cancelled'];
-      for (final s in [...nonTerminal, ...terminal, 'interrupted']) {
-        await DownloadHistoryDb.instance.insert(DownloadRecord(
-          id: 'id-$s',
-          url: 'https://x.test/$s',
-          title: s,
-          status: s,
-        ));
-      }
-      final n = await DownloadHistoryDb.instance.sweepActiveToInterrupted();
-      expect(n, nonTerminal.length);
-      final interrupted =
-          await DownloadHistoryDb.instance.getInterrupted(limit: 100);
-      expect(
-        interrupted.map((r) => r.id).toSet(),
-        containsAll([...nonTerminal.map((s) => 'id-$s'), 'id-interrupted']),
-      );
-      for (final s in terminal) {
-        expect((await DownloadHistoryDb.instance.getById('id-$s'))!.status, s);
-      }
-    });
+    test(
+      'sweep recovers active items and finalizes an outstanding cancellation',
+      () async {
+        const nonTerminal = ['downloading', 'queued', 'pending', 'pausing'];
+        const terminal = ['completed', 'error', 'cancelled'];
+        for (final s in [
+          ...nonTerminal,
+          ...terminal,
+          'interrupted',
+          'cancelling',
+        ]) {
+          await DownloadHistoryDb.instance.insert(
+            DownloadRecord(
+              id: 'id-$s',
+              url: 'https://x.test/$s',
+              title: s,
+              status: s,
+            ),
+          );
+        }
+        final n = await DownloadHistoryDb.instance.sweepActiveToInterrupted();
+        expect(n, nonTerminal.length);
+        final cancelled = await DownloadHistoryDb.instance.getById(
+          'id-cancelling',
+        );
+        expect(cancelled!.status, 'cancelled');
+        expect(cancelled.lastErrorType, 'ERROR_CANCELLED');
+        final interrupted = await DownloadHistoryDb.instance.getInterrupted(
+          limit: 100,
+        );
+        expect(
+          interrupted.map((r) => r.id).toSet(),
+          containsAll([...nonTerminal.map((s) => 'id-$s'), 'id-interrupted']),
+        );
+        for (final s in terminal) {
+          expect(
+            (await DownloadHistoryDb.instance.getById('id-$s'))!.status,
+            s,
+          );
+        }
+      },
+    );
 
     test('paused records remain paused across the startup sweep', () async {
       await DownloadHistoryDb.instance.insert(DownloadRecord(

@@ -144,7 +144,8 @@ object DownloadDbSweepHelper {
     /**
      * Best-effort Kotlin-side sweep. Single UPDATE statement, hence atomic
      * without an explicit transaction. Callers: [BootReceiver] (background
-     * thread via `goAsync`) and `DownloadService.onTimeout`.
+     * thread via `goAsync`) and `DownloadService.onTimeout`. The Dart startup
+     * sweep finalizes cancellation requests without putting them in recovery.
      */
     fun sweepActiveToInterrupted(context: Context): Int {
         val dbFile = grablyticDbFile(context) ?: return 0
@@ -165,7 +166,7 @@ object DownloadDbSweepHelper {
 
                 val count = db.compileStatement(
                     "UPDATE downloads SET status = 'interrupted', updatedAt = ? " +
-                        "WHERE status IN ('downloading', 'queued', 'pending', 'cancelling')",
+                        "WHERE status IN ('downloading', 'queued', 'pending', 'pausing')",
                 ).use { stmt ->
                     stmt.bindString(1, nowIso)
                     stmt.executeUpdateDelete()

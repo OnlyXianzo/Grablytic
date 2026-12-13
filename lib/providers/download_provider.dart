@@ -484,7 +484,10 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       final position = (event['position'] as num?)?.toInt();
       _replaceItem(
         downloadId,
-        (d) => d.copyWith(status: 'queued', queuePosition: position),
+        (d) => d.copyWith(
+          status: d.status == 'cancelling' ? d.status : 'queued',
+          queuePosition: position,
+        ),
       );
     } else if (eventType == 'downloading') {
       // Engine sends bytes via JSON — numbers may decode as int OR double
@@ -1405,7 +1408,14 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
   }
 
   void cancelDownload(String id) {
-    if (state.any((d) => d.id == id && d.status == 'paused')) {
+    final index = state.indexWhere((item) => item.id == id);
+    if (index < 0) {
+      // Batch dispatch can reserve an engine ID before creating a UI row.
+      unawaited(_cancelAndReconcile(id, null));
+      return;
+    }
+    final previous = state[index];
+    if (previous.status == 'paused') {
       handleProgressEvent({
         'type': 'event',
         'event': 'cancelled',
@@ -1413,23 +1423,25 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
       });
       return;
     }
-    // Honest intermediate — the worker may still be winding down
-    // (extractor/merge/socket/aria2c are hook-blind). The terminal
-    // 'cancelled' event finalizes this; error fields are set there, not here.
-    state = [
-      for (final d in state)
-        if (d.id != id)
-          d
-        else
-          d.copyWith(
-            status: 'cancelling',
-            speed: 0,
-            eta: -1,
-            clearStage: true,
-            clearStageLabel: true,
-          ),
-    ];
-    unawaited(_cancelAndReconcile(id));
+    if (!const {
+      'downloading',
+      'queued',
+      'pending',
+      'pausing',
+    }.contains(previous.status)) {
+      return;
+    }
+    final cancelling = previous.copyWith(
+      status: 'cancelling',
+      speed: 0,
+      eta: -1,
+      canPause: false,
+      clearStage: true,
+      clearStageLabel: true,
+    );
+    _replaceItem(id, (_) => cancelling);
+    _persistRecord(cancelling);
+    unawaited(_cancelAndReconcile(id, previous));
   }
 
   /// Await the engine's cancel verdict and close the row locally when the
@@ -1440,7 +1452,7 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
   /// already been reaped, or the entry was removed by a shutdown), because
   /// no terminal event is ever produced for an id the engine does not
   /// know. The cancel watchdog only helps LIVE workers.
-  Future<void> _cancelAndReconcile(String id) async {
+  Future<void> _cancelAndReconcile(String id, DownloadItem? previous) async {
     Map<String, dynamic> reply;
     try {
       reply = await _engine.cancelDownload(id);
@@ -1457,18 +1469,27 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
     }
 
     final errorType = reply['error_type'] as String?;
-    final notCancellable =
-        reply['success'] != true || errorType == 'ERROR_DOWNLOAD_NOT_FOUND';
-    if (!notCancellable) {
-      // The engine accepted the cancel; its terminal 'cancelled' event
-      // (or the 120 s watchdog) finalizes the row.
+    if (reply['success'] == true || previous == null) return;
+    if (errorType != 'ERROR_DOWNLOAD_NOT_FOUND') {
+      AppLogger.warn(
+        'Cancel unavailable for $id ($errorType)',
+        tag: 'download',
+      );
+      final index = _replaceItem(
+        id,
+        (item) => item.status == 'cancelling'
+            ? item.copyWith(
+                status: previous.status,
+                canPause: previous.canPause,
+              )
+            : item,
+      );
+      if (index != null && state[index].status == previous.status) {
+        _persistRecord(state[index]);
+      }
       return;
     }
 
-    AppLogger.warn(
-      'Cancel not honoured for $id ($errorType); closing locally',
-      tag: 'download',
-    );
     final item = _applyTerminal(
       id,
       (d) => d.copyWith(

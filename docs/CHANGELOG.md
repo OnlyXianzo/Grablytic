@@ -4,6 +4,16 @@ Releases, newest first. Each section follows
 [`release-notes.md`](release-notes.md): what changed for someone installing
 this build, then the upgrade notes, then anything still broken.
 
+## Unreleased
+
+- Home and Library show recent completed downloads from saved history.
+  **See all** opens the completed history filter.
+- History grid menus stay inside the card at narrow screen widths.
+- Cancel stops active FFmpeg and external downloader processes for that job.
+  A saved cancellation stays out of the restart queue.
+- FFmpeg input permission errors show a file access message and stop automatic
+  retries.
+
 ## Errata (2026-12-06)
 
 Corrections to historical notes below (kept outside versioned release sections

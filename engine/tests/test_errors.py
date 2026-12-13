@@ -141,3 +141,12 @@ class TestClassifyPrecision:
     def test_giant_message_capped(self):
         err = classify_error(Exception("x" * 5000))
         assert len(err.message) <= 520
+
+
+def test_ffmpeg_input_permission_denied_is_not_retried():
+    error = classify_error(
+        Exception("ERROR: Error opening input files: Permission denied")
+    )
+    assert error.error_type == "ERROR_FILE_PERMISSION"
+    assert error.recoverable is False
+    assert error.suggests_vpn is False
