@@ -287,8 +287,9 @@ def _fake_ffmpeg(tmp_path):
 class TestCallbackEndToEnd:
     """Full download_thread run with a recording callback (Android path)."""
 
+    @staticmethod
     def test_events_logs_and_filesize_reach_callback(
-        self, tmp_path, monkeypatch, _clean_bridge
+        tmp_path, monkeypatch, _clean_bridge
     ):
         import grablytic_engine.downloader as dl_mod
         import grablytic_engine.paths as paths_mod
@@ -474,7 +475,8 @@ class _FailingPPYDL(_FakeYDL):
 
 
 class TestPostprocessFailure:
-    def _run(self, tmp_path, monkeypatch, url):
+    @staticmethod
+    def _run(tmp_path, monkeypatch, url):
         import grablytic_engine.downloader as dl_mod
         import grablytic_engine.paths as paths_mod
 
@@ -562,7 +564,8 @@ class TestProbeReport:
 class TestMilestones:
     """Bounded stall visibility: 25/50/75% lines, never per-fragment."""
 
-    def _drive(self, total, steps):
+    @staticmethod
+    def _drive(total, steps):
         from grablytic_engine import hooks as hooks_mod
 
         q: queue.Queue = queue.Queue()
@@ -581,7 +584,7 @@ class TestMilestones:
     def test_milestones_fire_once_each(self, _clean_bridge):
         from grablytic_engine import hooks as hooks_mod
 
-        q = self._drive(100, [10, 30, 55, 80, 100])
+        q = TestMilestones._drive(100, [10, 30, 55, 80, 100])
         # Hook events flow; milestones go through the hooks logger.
         assert q.qsize() == 5
         hlog = hooks_mod._log
@@ -589,7 +592,7 @@ class TestMilestones:
         orig = hlog.info
         try:
             hlog.info = lambda msg, **kw: captured.append(msg)
-            self._drive(100, [10, 30, 55, 80, 100])
+            TestMilestones._drive(100, [10, 30, 55, 80, 100])
         finally:
             hlog.info = orig
         assert captured == [
@@ -698,14 +701,16 @@ class TestVerboseOpts:
 
 
 class _DeadSink:
-    def onEvent(self, payload):
+    @staticmethod
+    def onEvent(payload):
         raise RuntimeError("sink gone")
 
 
 class TestEmitDiagnostics:
     """A dead callback must warn once (diagnosable) then stay silent."""
 
-    def test_first_failure_warns_once(self, _clean_bridge):
+    @staticmethod
+    def test_first_failure_warns_once(_clean_bridge):
         from grablytic_engine import hooks as hooks_mod
 
         q: queue.Queue = queue.Queue()

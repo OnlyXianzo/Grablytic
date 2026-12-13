@@ -1,7 +1,8 @@
 
 
 class TestExtractorParity:
-    def test_get_formats_configures_js_runtime(self, monkeypatch, tmp_path):
+    @staticmethod
+    def test_get_formats_configures_js_runtime(monkeypatch, tmp_path):
         import grablytic_engine.formats as formats_mod
 
         fake_node = tmp_path / "node"
@@ -19,7 +20,8 @@ class TestExtractorParity:
                 return self
             def __exit__(self, *args):
                 pass
-            def extract_info(self, url, download=False):
+            @staticmethod
+            def extract_info(url, download=False):
                 return {"title": "Test Video", "formats": []}
 
         monkeypatch.setattr(formats_mod, "YoutubeDL", MockYDL)
@@ -30,7 +32,8 @@ class TestExtractorParity:
         assert "node" in captured_opts["js_runtimes"]
         assert captured_opts.get("remote_components") == ["ejs:github"]
 
-    def test_get_playlist_info_configures_js_runtime(self, monkeypatch, tmp_path):
+    @staticmethod
+    def test_get_playlist_info_configures_js_runtime(monkeypatch, tmp_path):
         import grablytic_engine.playlist as pl_mod
 
         fake_node = tmp_path / "node"
@@ -48,7 +51,8 @@ class TestExtractorParity:
                 return self
             def __exit__(self, *args):
                 pass
-            def extract_info(self, url, download=False):
+            @staticmethod
+            def extract_info(url, download=False):
                 return {"title": "Test Playlist", "entries": []}
 
         monkeypatch.setattr(pl_mod, "YoutubeDL", MockYDL)
@@ -59,7 +63,8 @@ class TestExtractorParity:
         assert "node" in captured_opts["js_runtimes"]
         assert captured_opts.get("remote_components") == ["ejs:github"]
 
-    def test_get_playlist_info_youtube_extractor_args_and_po_token(self, monkeypatch):
+    @staticmethod
+    def test_get_playlist_info_youtube_extractor_args_and_po_token(monkeypatch):
         import grablytic_engine.playlist as pl_mod
 
         monkeypatch.setattr(pl_mod, "get_paths", lambda: {"po_token": "custom-token-xyz"})
@@ -73,7 +78,8 @@ class TestExtractorParity:
                 return self
             def __exit__(self, *args):
                 pass
-            def extract_info(self, url, download=False):
+            @staticmethod
+            def extract_info(url, download=False):
                 return {"title": "YT Playlist", "entries": []}
 
         monkeypatch.setattr(pl_mod, "YoutubeDL", MockYDL)
@@ -86,7 +92,8 @@ class TestExtractorParity:
         assert yt_args.get("player_client") == ["default", "mweb"]
         assert yt_args.get("po_token") == ["custom-token-xyz"]
 
-    def test_get_playlist_info_returns_thumbnail_url_fallback(self, monkeypatch):
+    @staticmethod
+    def test_get_playlist_info_returns_thumbnail_url_fallback(monkeypatch):
         import grablytic_engine.playlist as pl_mod
 
         monkeypatch.setattr(pl_mod, "get_paths", lambda: {})
@@ -96,7 +103,8 @@ class TestExtractorParity:
             def __init__(self, opts): pass
             def __enter__(self): return self
             def __exit__(self, *args): pass
-            def extract_info(self, url, download=False):
+            @staticmethod
+            def extract_info(url, download=False):
                 return {
                     "title": "PL 1",
                     "thumbnail": "https://img.example.com/pl.jpg",
@@ -112,7 +120,8 @@ class TestExtractorParity:
             def __init__(self, opts): pass
             def __enter__(self): return self
             def __exit__(self, *args): pass
-            def extract_info(self, url, download=False):
+            @staticmethod
+            def extract_info(url, download=False):
                 return {
                     "title": "PL 2",
                     "entries": [
@@ -129,8 +138,10 @@ class TestExtractorParity:
         class MockYDLIdFallback:
             def __init__(self, opts): pass
             def __enter__(self): return self
-            def __exit__(self, *args): pass
-            def extract_info(self, url, download=False):
+            @staticmethod
+            def __exit__(*args): pass
+            @staticmethod
+            def extract_info(url, download=False):
                 return {
                     "title": "PL 3",
                     "entries": [
@@ -142,7 +153,8 @@ class TestExtractorParity:
         res_c = pl_mod.get_playlist_info("https://example.com/playlist?list=c")
         assert res_c["thumbnail_url"] == "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
 
-    def test_get_formats_playlist_generator_preserves_first_entry(self, monkeypatch):
+    @staticmethod
+    def test_get_formats_playlist_generator_preserves_first_entry(monkeypatch):
         import grablytic_engine.formats as formats_mod
 
         monkeypatch.setattr(formats_mod, "get_paths", lambda: {})
@@ -166,7 +178,8 @@ class TestExtractorParity:
             def __init__(self, opts): pass
             def __enter__(self): return self
             def __exit__(self, *args): pass
-            def extract_info(self, url, download=False):
+            @staticmethod
+            def extract_info(url, download=False):
                 return {
                     "_type": "playlist",
                     "title": "Gen Playlist",

@@ -28,9 +28,11 @@ class _NoopThread:
     """Thread double that does not run."""
     def __init__(self, *args, **kwargs):
         pass
-    def start(self):
+    @staticmethod
+    def start():
         pass
-    def is_alive(self):
+    @staticmethod
+    def is_alive():
         return False
 
 
@@ -113,7 +115,8 @@ def test_spawn_thread_exception_unwinds_slot_and_emits_error(monkeypatch):
     class _FailingThread:
         def __init__(self, *args, **kwargs):
             pass
-        def start(self):
+        @staticmethod
+        def start():
             raise RuntimeError("can't start new thread")
 
     monkeypatch.setattr(dl_mod.threading, "Thread", _FailingThread)

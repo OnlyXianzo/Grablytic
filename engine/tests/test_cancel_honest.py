@@ -63,7 +63,8 @@ def _engine_env(tmp_path, monkeypatch):
         def add_progress_hook(self, fn):
             self.hooks.append(fn)
 
-        def download(self, urls):
+        @staticmethod
+        def download(urls):
             calls["downloads"] += 1
             gate.wait(timeout=30)  # wedge: no hooks fire while blocked
 

@@ -53,7 +53,8 @@ def _engine_env(tmp_path, monkeypatch):
         def add_progress_hook(self, fn):
             self.hooks.append(fn)
 
-        def download(self, urls):
+        @staticmethod
+        def download(urls):
             gate.wait(timeout=30)  # wedge until the test releases
 
     monkeypatch.setattr(dl_mod, "YoutubeDL", FakeYDL)
@@ -194,7 +195,8 @@ def test_watchdog_does_not_close_reused_slot(_engine_env, monkeypatch):
     state = {}
 
     class SwapOnJoinThread:
-        def join(self, timeout=None):
+        @staticmethod
+        def join(timeout=None):
             fresh_q = _queue.Queue()
             with dl_mod._downloads_lock:
                 dl_mod._active_downloads["wd-1"] = {
@@ -209,7 +211,8 @@ def test_watchdog_does_not_close_reused_slot(_engine_env, monkeypatch):
                 }
             state["fresh_q"] = fresh_q
 
-        def is_alive(self):
+        @staticmethod
+        def is_alive():
             return True  # still wedged from the watchdog's view
 
     dl_mod._start_cancel_watchdog("wd-1", SwapOnJoinThread())

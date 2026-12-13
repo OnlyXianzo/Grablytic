@@ -98,7 +98,8 @@ def test_one_serialization_feeds_file_queue_and_bridge(monkeypatch, tmp_path):
     seen: list[str] = []
 
     class _Cb:
-        def onEvent(self, payload):  # noqa: N802 - Chaquopy callback name
+        @staticmethod
+        def onEvent(payload):  # noqa: N802 - Chaquopy callback name
             seen.append(payload)
 
     import queue as queue_mod

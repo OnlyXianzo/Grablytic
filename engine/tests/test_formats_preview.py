@@ -12,7 +12,8 @@ import grablytic_engine.formats as fmt_mod
 
 
 class TestPreviewStreamSelection:
-    def test_selects_best_progressive_mp4_under_480p(self, monkeypatch):
+    @staticmethod
+    def test_selects_best_progressive_mp4_under_480p(monkeypatch):
         formats_data = [
             # 1080p video-only (DASH)
             {"format_id": "137", "vcodec": "avc1", "acodec": "none", "height": 1080, "ext": "mp4", "url": "https://cdn.example.com/1080p.mp4"},
@@ -55,7 +56,8 @@ class TestPreviewStreamSelection:
         assert preview["headers"]["User-Agent"] == "MockUA/1.0"
         assert preview["headers"]["X-Candidate"] == "1"
 
-    def test_ignores_dash_and_hls_protocols(self, monkeypatch):
+    @staticmethod
+    def test_ignores_dash_and_hls_protocols(monkeypatch):
         formats_data = [
             # 360p muxed but m3u8 protocol
             {"format_id": "hls-360", "vcodec": "avc1", "acodec": "mp4a", "height": 360, "ext": "mp4", "protocol": "m3u8_native", "url": "https://cdn.example.com/master.m3u8"},
@@ -83,7 +85,8 @@ class TestPreviewStreamSelection:
         assert res["success"] is True
         assert res["preview_stream"] is None
 
-    def test_audio_only_returns_none_preview(self, monkeypatch):
+    @staticmethod
+    def test_audio_only_returns_none_preview(monkeypatch):
         formats_data = [
             {"format_id": "audio-opus", "vcodec": "none", "acodec": "opus", "ext": "webm", "url": "https://cdn.example.com/opus"},
             {"format_id": "audio-m4a", "vcodec": "none", "acodec": "mp4a", "ext": "m4a", "url": "https://cdn.example.com/m4a"},

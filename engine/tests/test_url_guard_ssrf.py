@@ -21,16 +21,20 @@ def _fake_getaddrinfo_factory(mapping, original=socket.getaddrinfo):
 
 @pytest.mark.unit
 class TestSsrfBypasses:
-    def test_decimal_int_loopback_rejected(self):
+    @staticmethod
+    def test_decimal_int_loopback_rejected():
         assert is_safe_media_url("http://2130706433/foo") is False
 
-    def test_hex_loopback_rejected(self):
+    @staticmethod
+    def test_hex_loopback_rejected():
         assert is_safe_media_url("http://0x7f000001/foo") is False
 
-    def test_octal_loopback_rejected(self):
+    @staticmethod
+    def test_octal_loopback_rejected():
         assert is_safe_media_url("http://0177.0.0.1/foo") is False
 
-    def test_dns_rebinding_loopback_rejected(self, monkeypatch):
+    @staticmethod
+    def test_dns_rebinding_loopback_rejected(monkeypatch):
         fake = _fake_getaddrinfo_factory(
             {
                 "127.0.0.1.nip.io": [
@@ -41,7 +45,8 @@ class TestSsrfBypasses:
         monkeypatch.setattr(socket, "getaddrinfo", fake)
         assert is_safe_media_url("http://127.0.0.1.nip.io/foo") is False
 
-    def test_dns_rebinding_metadata_rejected(self, monkeypatch):
+    @staticmethod
+    def test_dns_rebinding_metadata_rejected(monkeypatch):
         fake = _fake_getaddrinfo_factory(
             {
                 "169.254.169.254.nip.io": [
@@ -58,13 +63,15 @@ class TestSsrfBypasses:
         monkeypatch.setattr(socket, "getaddrinfo", fake)
         assert is_safe_media_url("http://169.254.169.254.nip.io/foo") is False
 
-    def test_plain_loopback_still_rejected(self):
+    @staticmethod
+    def test_plain_loopback_still_rejected():
         assert is_safe_media_url("http://127.0.0.1/foo") is False
 
 
 @pytest.mark.unit
 class TestLegitimateUrls:
-    def test_youtube_watch_ok(self, monkeypatch):
+    @staticmethod
+    def test_youtube_watch_ok(monkeypatch):
         fake = _fake_getaddrinfo_factory(
             {
                 "www.youtube.com": [
@@ -81,7 +88,8 @@ class TestLegitimateUrls:
         monkeypatch.setattr(socket, "getaddrinfo", fake)
         assert is_safe_media_url("https://www.youtube.com/watch?v=abc123XYZ_-") is True
 
-    def test_normal_domain_ok(self, monkeypatch):
+    @staticmethod
+    def test_normal_domain_ok(monkeypatch):
         fake = _fake_getaddrinfo_factory(
             {
                 "example.com": [
@@ -98,15 +106,18 @@ class TestLegitimateUrls:
         monkeypatch.setattr(socket, "getaddrinfo", fake)
         assert is_safe_media_url("https://example.com/video") is True
 
-    def test_bad_schemes_rejected(self):
+    @staticmethod
+    def test_bad_schemes_rejected():
         assert is_safe_media_url("file:///etc/passwd") is False
         assert is_safe_media_url("gopher://example.com/x") is False
         assert is_safe_media_url("ftp://example.com/x") is False
 
-    def test_private_ip_literal_rejected(self):
+    @staticmethod
+    def test_private_ip_literal_rejected():
         assert is_safe_media_url("http://192.168.1.50:8096") is False
 
-    def test_dns_failure_keeps_user_selected_media_available(self, monkeypatch):
+    @staticmethod
+    def test_dns_failure_keeps_user_selected_media_available(monkeypatch):
         """A DNS outage does not reject content the user explicitly selected."""
 
         def _raise(host, port, *args, **kwargs):

@@ -325,11 +325,13 @@ def test_5_concurrent_downloads_stdout_never_interleaved(monkeypatch):
     captured_chunks = []
 
     class _MockStdout:
-        def write(self, s):
+        @staticmethod
+        def write(s):
             with buffer_lock:
                 captured_chunks.append(s)
 
-        def flush(self):
+        @staticmethod
+        def flush():
             pass
 
     monkeypatch.setattr(sys, "stdout", _MockStdout())
@@ -459,13 +461,16 @@ def test_method_log_params_sanitized(monkeypatch, capsys):
     seen = {}
 
     class FakeLog:
-        def info(self, msg, extra=None):
+        @staticmethod
+        def info(msg, extra=None):
             seen.setdefault("infos", []).append((msg, extra))
 
-        def log_exception(self, *a, **k):
+        @staticmethod
+        def log_exception(*a, **k):
             pass
 
-        def debug(self, *a, **k):
+        @staticmethod
+        def debug(*a, **k):
             pass
 
     def fake_get_formats(url, config=None):

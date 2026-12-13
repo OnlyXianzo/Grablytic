@@ -50,8 +50,9 @@ def _ld_dir(tmp_path):
 
 
 class TestLdPath:
+    @staticmethod
     @pytest.mark.unit
-    def test_multi_dir_ld_path_preserves_order(self, tmp_path, monkeypatch):
+    def test_multi_dir_ld_path_preserves_order(tmp_path, monkeypatch):
         import os
         a = tmp_path / "a" / "usr" / "lib"
         b = tmp_path / "b" / "usr" / "lib"
@@ -67,7 +68,8 @@ class TestLdPath:
         head = os.environ["LD_LIBRARY_PATH"].split(os.pathsep)[:2]
         assert head == [str(a), str(b)]
 
-    def test_multi_dir_skips_missing(self, tmp_path, monkeypatch):
+    @staticmethod
+    def test_multi_dir_skips_missing(tmp_path, monkeypatch):
         import os
         good = tmp_path / "good"
         good.mkdir()
@@ -81,7 +83,8 @@ class TestLdPath:
         assert str(good) in os.environ["LD_LIBRARY_PATH"].split(os.pathsep)
         assert f"{tmp_path}/nope" not in os.environ["LD_LIBRARY_PATH"]
 
-    def test_stores_ld_path_and_prepends_env(self, tmp_path):
+    @staticmethod
+    def test_stores_ld_path_and_prepends_env(tmp_path):
         ld = _ld_dir(tmp_path)
         set_paths(
             data_dir=str(tmp_path), output_dir=str(tmp_path),
@@ -91,8 +94,9 @@ class TestLdPath:
         assert get_paths()["ffmpeg_ld_path"] == ld
         assert os.environ["LD_LIBRARY_PATH"].split(os.pathsep)[0] == ld
 
+    @staticmethod
     @pytest.mark.unit
-    def test_no_duplicate_on_repeat_calls(self, tmp_path):
+    def test_no_duplicate_on_repeat_calls(tmp_path):
         ld = _ld_dir(tmp_path)
         kwargs = dict(data_dir=str(tmp_path), output_dir=str(tmp_path),
                       ffmpeg_path=None, cache_dir=str(tmp_path),

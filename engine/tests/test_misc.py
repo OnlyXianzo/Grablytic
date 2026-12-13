@@ -13,24 +13,28 @@ from grablytic_engine.paths import set_paths, _paths
 
 
 class TestScanResumeCandidates:
-    def test_empty_cache_dir(self):
+    @staticmethod
+    def test_empty_cache_dir():
         with tempfile.TemporaryDirectory() as tmpdir:
             result = scan_resume_candidates(tmpdir)
             assert result["success"] is True
             assert result["candidates"] == []
 
-    def test_nonexistent_dir(self):
+    @staticmethod
+    def test_nonexistent_dir():
         result = scan_resume_candidates("/nonexistent/path/12345")
         assert result["success"] is True
         assert result["candidates"] == []
 
-    def test_ignores_non_part_files(self):
+    @staticmethod
+    def test_ignores_non_part_files():
         with tempfile.TemporaryDirectory() as tmpdir:
             open(os.path.join(tmpdir, "video.mp4"), "w").close()
             result = scan_resume_candidates(tmpdir)
             assert len(result["candidates"]) == 0
 
-    def test_detects_part_file(self):
+    @staticmethod
+    def test_detects_part_file():
         with tempfile.TemporaryDirectory() as tmpdir:
             path = os.path.join(tmpdir, "video.f137.part")
             open(path, "w").close()
@@ -39,7 +43,8 @@ class TestScanResumeCandidates:
             assert result["candidates"][0]["filename"] == "video.f137.part"
             assert result["candidates"][0]["size_bytes"] == 0
 
-    def test_marks_expired_files(self):
+    @staticmethod
+    def test_marks_expired_files():
         with tempfile.TemporaryDirectory() as tmpdir:
             path = os.path.join(tmpdir, "old.part")
             with open(path, "w") as f:
@@ -50,7 +55,8 @@ class TestScanResumeCandidates:
             assert len(result["candidates"]) == 1
             assert result["candidates"][0]["expired"] is True
 
-    def test_recovers_likely_url_from_info_json(self):
+    @staticmethod
+    def test_recovers_likely_url_from_info_json():
         with tempfile.TemporaryDirectory() as tmpdir:
             part_path = os.path.join(tmpdir, "video.mp4.part")
             info_path = os.path.join(tmpdir, "video.mp4.info.json")
@@ -64,7 +70,8 @@ class TestScanResumeCandidates:
                 == "https://youtube.com/watch?v=dQw4w9WgXcQ"
             )
 
-    def test_recovers_url_when_part_appears_mid_filename(self):
+    @staticmethod
+    def test_recovers_url_when_part_appears_mid_filename():
         # Regression: str.replace(".part", "") stripped EVERY occurrence,
         # so "my.part.video.f137.part" looked up "my.video.f137.info.json".
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -80,7 +87,8 @@ class TestScanResumeCandidates:
                 == "https://youtube.com/watch?v=abc123"
             )
 
-    def test_clamps_limit_and_bounds_scanning(self):
+    @staticmethod
+    def test_clamps_limit_and_bounds_scanning():
         with tempfile.TemporaryDirectory() as tmpdir:
             for i in range(5):
                 open(os.path.join(tmpdir, f"video{i}.part"), "w").close()
@@ -91,7 +99,8 @@ class TestScanResumeCandidates:
             res_huge = scan_resume_candidates(tmpdir, limit=999999)
             assert len(res_huge["candidates"]) == 5
 
-    def test_bounds_file_traversal(self, monkeypatch):
+    @staticmethod
+    def test_bounds_file_traversal(monkeypatch):
         import grablytic_engine.resume as resume_mod
 
         monkeypatch.setattr(resume_mod, "_MAX_SCAN_FILES", 3)
@@ -101,7 +110,8 @@ class TestScanResumeCandidates:
             res = scan_resume_candidates(tmpdir, limit=50)
             assert len(res["candidates"]) == 3
 
-    def test_recovers_url_for_fragment_style_names(self):
+    @staticmethod
+    def test_recovers_url_for_fragment_style_names():
         with tempfile.TemporaryDirectory() as tmpdir:
             part_path = os.path.join(tmpdir, "video.f302.mp4.part")
             info_path = os.path.join(tmpdir, "video.f302.mp4.info.json")
@@ -115,7 +125,8 @@ class TestScanResumeCandidates:
                 == "https://youtube.com/watch?v=frag9"
             )
 
-    def test_caps_candidates_at_limit_freshest_first(self):
+    @staticmethod
+    def test_caps_candidates_at_limit_freshest_first():
         import time as _time
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -132,7 +143,8 @@ class TestScanResumeCandidates:
             assert result["candidates"][0]["filename"] == "v054.mp4.part"
             assert result["candidates"][-1]["filename"] == "v005.mp4.part"
 
-    def test_no_truncation_under_limit_reports_totals(self):
+    @staticmethod
+    def test_no_truncation_under_limit_reports_totals():
         with tempfile.TemporaryDirectory() as tmpdir:
             open(os.path.join(tmpdir, "a.part"), "w").close()
             result = scan_resume_candidates(tmpdir)
@@ -140,7 +152,8 @@ class TestScanResumeCandidates:
             assert result["truncated"] is False
             assert len(result["candidates"]) == 1
 
-    def test_expired_flags_survive_scan(self):
+    @staticmethod
+    def test_expired_flags_survive_scan():
         # The UI renders expired rows distinctly; the scan must keep
         # flagging, never silently drop.
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -152,7 +165,8 @@ class TestScanResumeCandidates:
             assert result["candidates"][0]["expired"] is True
             assert result["total"] == 1
 
-    def test_finds_part_files_in_subdirectories(self):
+    @staticmethod
+    def test_finds_part_files_in_subdirectories():
         import grablytic_engine.resume as resume_mod
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -165,7 +179,8 @@ class TestScanResumeCandidates:
             assert names == {"top.part", "deep.part"}
             assert result["total"] == 2
 
-    def test_recursive_walk_can_be_disabled(self):
+    @staticmethod
+    def test_recursive_walk_can_be_disabled():
         import grablytic_engine.resume as resume_mod
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -175,7 +190,8 @@ class TestScanResumeCandidates:
             result = resume_mod.scan_resume_candidates(tmpdir, recursive=False)
             assert result["total"] == 0
 
-    def test_failed_attempts_mark_exhausted_at_three(self):
+    @staticmethod
+    def test_failed_attempts_mark_exhausted_at_three():
         import grablytic_engine.resume as resume_mod
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -192,7 +208,8 @@ class TestScanResumeCandidates:
             assert result["candidates"][0]["attempts"] == 3
             assert result["candidates"][0]["exhausted"] is True
 
-    def test_successful_attempt_clears_strike_count(self):
+    @staticmethod
+    def test_successful_attempt_clears_strike_count():
         import grablytic_engine.resume as resume_mod
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -206,7 +223,8 @@ class TestScanResumeCandidates:
             assert result["candidates"][0]["attempts"] == 0
             assert result["candidates"][0]["exhausted"] is False
 
-    def test_attempt_report_rejects_paths_outside_cache(self):
+    @staticmethod
+    def test_attempt_report_rejects_paths_outside_cache():
         import grablytic_engine.resume as resume_mod
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -251,7 +269,8 @@ class TestScanResumeCandidates:
 
 
 class TestSiteProfiles:
-    def test_load_default_profiles(self):
+    @staticmethod
+    def test_load_default_profiles():
         profiles = load_site_profiles()
         assert "YouTube 1080p" in profiles
         assert "YouTube 4K" in profiles
@@ -260,19 +279,22 @@ class TestSiteProfiles:
         assert "Opus Compact" in profiles
         assert "Twitter/X Video" in profiles
 
-    def test_youtube_1080p_format(self):
+    @staticmethod
+    def test_youtube_1080p_format():
         profiles = load_site_profiles()
         cfg = profiles["YouTube 1080p"]
         assert "1080" in cfg["format_code"]
         assert cfg["container"] == "mp4"
 
-    def test_youtube_4k_format(self):
+    @staticmethod
+    def test_youtube_4k_format():
         profiles = load_site_profiles()
         cfg = profiles["YouTube 4K"]
         assert "2160" in cfg["format_code"]
         assert cfg["container"] == "mkv"
 
-    def test_save_and_load_from_disk(self):
+    @staticmethod
+    def test_save_and_load_from_disk():
         profiles = {"Custom": {"format_code": "best", "container": "mp4"}}
         with tempfile.TemporaryDirectory() as tmpdir:
             path = os.path.join(tmpdir, "profiles.json")
@@ -280,24 +302,28 @@ class TestSiteProfiles:
             loaded = load_profiles_from_disk(path)
             assert loaded == profiles
 
-    def test_load_from_disk_missing_file(self):
+    @staticmethod
+    def test_load_from_disk_missing_file():
         result = load_profiles_from_disk("/nonexistent/profiles.json")
         assert result == {}
 
 
 class TestGeneratePoToken:
-    def test_returns_none(self):
+    @staticmethod
+    def test_returns_none():
         assert generate_po_token("https://youtube.com/watch?v=abc") is None
 
 
 class TestBootstrap:
-    def test_returns_error_when_not_initialized(self):
+    @staticmethod
+    def test_returns_error_when_not_initialized():
         _paths["data_dir"] = None
         result = bootstrap()
         assert result["success"] is False
         assert result["error_type"] == "ERROR_BOOTSTRAP_FAILED"
 
-    def test_returns_success_when_initialized(self, tmp_path, monkeypatch):
+    @staticmethod
+    def test_returns_success_when_initialized(tmp_path, monkeypatch):
         import shutil
         import sys
 
@@ -325,11 +351,13 @@ class TestBootstrap:
         assert result["ffmpeg_ok"] is False
         assert "ffmpeg" in result["update_components"]
 
-    def test_detect_js_runtime_default_none(self):
+    @staticmethod
+    def test_detect_js_runtime_default_none():
         result = _detect_js_runtime()
         assert result["name"] in ("quickjs", "deno", "none")
 
-    def test_download_and_extract_binary_zip(self, monkeypatch):
+    @staticmethod
+    def test_download_and_extract_binary_zip(monkeypatch):
         import io
         import zipfile
         import hashlib
@@ -378,7 +406,8 @@ class TestBootstrap:
             with open(dest_path, "r") as f:
                 assert f.read() == "dummy_ffmpeg_content"
 
-    def test_download_and_extract_binary_tar(self, monkeypatch):
+    @staticmethod
+    def test_download_and_extract_binary_tar(monkeypatch):
         import io
         import tarfile
         import hashlib
@@ -410,7 +439,8 @@ class TestBootstrap:
             def __enter__(self):
                 return self
 
-            def __exit__(self, exc_type, exc_val, exc_tb):
+            @staticmethod
+            def __exit__(exc_type, exc_val, exc_tb):
                 pass
 
         monkeypatch.setattr(
@@ -429,14 +459,16 @@ class TestBootstrap:
             with open(dest_path, "r") as f:
                 assert f.read() == "dummy_ffmpeg_tar_content"
 
-    def test_set_update_channel(self):
+    @staticmethod
+    def test_set_update_channel():
         from grablytic_engine.paths import set_update_channel, get_paths
 
         res = set_update_channel("nightly")
         assert res == {"success": True}
         assert get_paths()["update_channel"] == "nightly"
 
-    def test_update_check(self, tmp_path, monkeypatch):
+    @staticmethod
+    def test_update_check(tmp_path, monkeypatch):
         import sys
         from grablytic_engine.bootstrap import update_check
         from grablytic_engine.paths import set_paths
@@ -462,7 +494,8 @@ class TestBootstrap:
         # No manifest reachable and no local binaries: nothing queued.
         assert res["updates_queued"] == []
 
-    def test_bootstrap_github_binary_missing_sha256(self, tmp_path, monkeypatch):
+    @staticmethod
+    def test_bootstrap_github_binary_missing_sha256(tmp_path, monkeypatch):
         import shutil
         import sys
         from grablytic_engine.bootstrap import _bootstrap_github_binary
@@ -565,7 +598,8 @@ class TestBootstrap:
         if os.path.exists(dest_path):
             os.remove(dest_path)
 
-    def test_downloader_ffmpeg_guard(self, monkeypatch):
+    @staticmethod
+    def test_downloader_ffmpeg_guard(monkeypatch):
         import queue
         from grablytic_engine.downloader import download_thread
         import grablytic_engine.paths

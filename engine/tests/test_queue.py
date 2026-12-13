@@ -198,7 +198,8 @@ def test_pump_queue_cancel_loss_window_terminal_cancelled(monkeypatch):
     events_received = []
 
     class _Callback:
-        def onEvent(self, event_json):
+        @staticmethod
+        def onEvent(event_json):
             events_received.append(json.loads(event_json))
 
     cb_obj = _Callback()
@@ -272,7 +273,8 @@ def _cleanup(*ids):
 class TestUrlDedup:
     """same URL under N different IDs must not download N times."""
 
-    def test_duplicate_url_while_active_rejected(self, monkeypatch):
+    @staticmethod
+    def test_duplicate_url_while_active_rejected(monkeypatch):
         _reset()
         monkeypatch.setattr(dl_mod.threading, "Thread", _NoopThread)
         try:
@@ -288,7 +290,8 @@ class TestUrlDedup:
         finally:
             _cleanup("dup-1", "dup-2")
 
-    def test_duplicate_url_while_queued_rejected(self, monkeypatch):
+    @staticmethod
+    def test_duplicate_url_while_queued_rejected(monkeypatch):
         _reset()
         monkeypatch.setattr(dl_mod.threading, "Thread", _NoopThread)
         try:
@@ -303,7 +306,8 @@ class TestUrlDedup:
         finally:
             _cleanup("dq-1", "dq-2", "dq-3", "dq-4")
 
-    def test_same_url_audio_extract_allowed_alongside_video(self, monkeypatch):
+    @staticmethod
+    def test_same_url_audio_extract_allowed_alongside_video(monkeypatch):
         _reset()
         monkeypatch.setattr(dl_mod.threading, "Thread", _NoopThread)
         try:
@@ -320,7 +324,8 @@ class TestUrlDedup:
         finally:
             _cleanup("m-vid", "m-aud")
 
-    def test_same_url_readmitted_after_finish(self, monkeypatch):
+    @staticmethod
+    def test_same_url_readmitted_after_finish(monkeypatch):
         _reset()
         monkeypatch.setattr(dl_mod.threading, "Thread", _NoopThread)
         import datetime
