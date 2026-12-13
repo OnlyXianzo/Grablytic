@@ -76,12 +76,20 @@ picks them up.
 > renamed on first launch. There is a note about the data migration in
 > [`docs/troubleshooting.md`](docs/troubleshooting.md#truestream--grablytic-rename-data-migration).
 
-**Linux, one command.** The script works out your distro and architecture,
-checks the SHA-256 and installs the native package:
+**Linux, one command after the verifier prerequisite.** The installer works
+out your distro and architecture, checks the SHA-256, and verifies the
+release's Sigstore identity before installing. Install the `sigstore` CLI
+(version 4.6 or newer; for example `pipx install sigstore==4.6.0`) first:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/OnlyXianzo/Grablytic/main/install.sh | bash
 ```
+
+For historical unsigned releases, opt in explicitly with `--no-signature`
+(piped install: append `-s -- --no-signature`). This skips provenance checks;
+checksum verification remains separate. If a historical release also has no
+published digest, `--no-verify` is a second, riskier opt-in. See
+[`docs/security.md`](docs/security.md#release-integrity).
 
 If you would rather do it by hand, download the `.deb`, `.rpm` or
 `.pkg.tar.zst` for your distribution from the

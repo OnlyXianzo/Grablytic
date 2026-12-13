@@ -14,7 +14,7 @@
 | Queue | FIFO engine queue, default 2 concurrent (3 on 8+ cores), clamped 1–5, queued status, enforced at every entry point | Simultaneous downloads |
 | Per-item controls | Overflow menu: redownload, audio re-fetch, delete (file + history), per-download logs | Home / Library item |
 | Section cutting | FFmpeg-only `download_sections` (`*10:15-20:00`), `force_keyframes_at_cuts`; bad specs warn-and-skip | Advanced |
-| Resume & DB recovery | SQLite schema v8 execution snapshots (`configJson`, byte counters, queue position), 5s heartbeat, automatic startup recovery sweep in `DownloadNotifier`, safe `BootReceiver` (reboot recovery without an illegal background FGS start), plus a bounded `.part` scan up to 4 subfolder levels (marks exhausted after 3 failed attempts and cleans companion `.part.aria2` / `.ytdl` sidecars) | Automatic |
+| Resume & DB recovery | SQLite schema v9 execution snapshots (`configJson`, byte counters, queue position; one-time scrub of legacy proxy settings), 5s heartbeat, automatic startup recovery sweep in `DownloadNotifier`, safe `BootReceiver` (reboot recovery without an illegal background FGS start), plus a bounded `.part` scan up to 4 subfolder levels (marks exhausted after 3 failed attempts and cleans companion `.part.aria2` / `.ytdl` sidecars) | Automatic |
 | Archive | `download_archive` skips repeats; optional per-folder archives | Download Archive |
 | Scheduling | Time window + weekdays queue gating | Schedule |
 | Observed sources & WorkManager | Android WorkManager `ObservedSourcesPollWorker` (`observed-sources-poll`, zero exact alarms), two-tier poll (Atom RSS tier 1, Chaquopy fallback tier 2), `seen_source_videos` deduplication, auto-queueing into the `downloads` table | Observed Sources & Settings → Schedule |

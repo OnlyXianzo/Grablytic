@@ -104,6 +104,20 @@ void main() {
       );
     });
 
+    test('keeps newlines inside quoted fields without splitting records', () {
+      const csv = 'url,caption,likes\r\n'
+          '"https://www.instagram.com/p/ABC123xyz_0/",'
+          '"a caption with a newline\nand an escaped quote: ""wow""",42\r\n'
+          '"https://www.instagram.com/reel/DEF456uvw_1/",short caption,7\r\n';
+      expect(
+        extractLinks(csv, csvMode: true),
+        [
+          'https://www.instagram.com/p/ABC123xyz_0/',
+          'https://www.instagram.com/reel/DEF456uvw_1/',
+        ],
+      );
+    });
+
     test('expands bare shortcode cells, ignores header words', () {
       const csv = 'shortcode,likes,caption\n'
           'C8abcXYZ123,42,sunset\n';

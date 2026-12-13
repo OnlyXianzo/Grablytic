@@ -174,8 +174,12 @@ does not retry against a different repository.
 - **Signed releases.** `build.yml` and `publish-release.yml` publish
   `SHA256SUMS` and keyless Cosign `.sigstore.json` bundles scoped to the exact
   repository, workflow path, and commit SHA, then verify draft assets by name,
-  byte size, and GitHub API SHA-256 digest before promotion. Historical
-  `v0.0.6` assets predated signing and remain unsigned.
+  byte size, and GitHub API SHA-256 digest before promotion. The Linux
+  `install.sh` verifies the selected package's bundle against the
+  `publish-release.yml` GitHub Actions identity as well as checking its hash;
+  it requires the Sigstore Python CLI 4.6 or newer. `--no-signature` is an
+  explicit opt-out, not a checksum substitute. Historical `v0.0.6` assets
+  predated signing and remain unsigned.
 - **Tag protection and concurrency.** Both publishing jobs share a repository
   `publish-release-<tag>` concurrency group (`cancel-in-progress: false`).
   Configure a GitHub tag ruleset blocking force-updates and deletions of `v*`

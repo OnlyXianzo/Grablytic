@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -24,12 +25,56 @@ class _SilentReporter extends GithubReporter {
       );
 }
 
+class _ControlledSink implements IOSink {
+  final List<String> writes = [];
+  final Completer<void> flushCompleter = Completer<void>();
+
+  @override
+  Encoding encoding = utf8;
+
+  @override
+  void add(List<int> data) {}
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) {
+    if (!flushCompleter.isCompleted) {
+      flushCompleter.completeError(error, stackTrace);
+    }
+  }
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) async {}
+
+  @override
+  Future<void> close() async {}
+
+  @override
+  Future<void> get done => Future.value();
+
+  @override
+  Future<void> flush() => flushCompleter.future;
+
+  @override
+  void write(Object? object) => writes.add(object.toString());
+
+  @override
+  void writeAll(Iterable objects, [String separator = '']) =>
+      writes.add(objects.join(separator));
+
+  @override
+  void writeCharCode(int charCode) => writes.add(String.fromCharCode(charCode));
+
+  @override
+  void writeln([Object? object = '']) => writes.add('${object ?? ''}\n');
+}
+
 class _FakeProcess implements Process {
   bool killCalled = false;
   ProcessSignal? lastSignal;
   final Completer<int> _exitCodeCompleter = Completer<int>();
   final StreamController<List<int>> _stdoutController = StreamController<List<int>>.broadcast();
   final StreamController<List<int>> _stderrController = StreamController<List<int>>.broadcast();
+  final _stdin = _ControlledSink();
 
   @override
   int get pid => 99999;
@@ -44,7 +89,7 @@ class _FakeProcess implements Process {
   Stream<List<int>> get stderr => _stderrController.stream;
 
   @override
-  IOSink get stdin => throw UnimplementedError();
+  IOSink get stdin => _stdin;
 
   @override
   bool kill([ProcessSignal signal = ProcessSignal.sigterm]) {
@@ -77,6 +122,48 @@ class _FakeProcess implements Process {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('Desktop engine stdin writes', () {
+    test('waits for flush before completing', () async {
+      final process = _FakeProcess();
+      var completed = false;
+      final write = writeDesktopEngineLine(process, '{"method":"ping"}')
+        ..then((_) => completed = true);
+
+      expect(process._stdin.writes, ['{"method":"ping"}\n']);
+      await Future<void>.delayed(Duration.zero);
+      expect(completed, isFalse);
+      process._stdin.flushCompleter.complete();
+      await write;
+      expect(completed, isTrue);
+    });
+
+    test('propagates asynchronous flush failures', () async {
+      final process = _FakeProcess();
+      final write = writeDesktopEngineLine(process, 'request');
+      process._stdin.flushCompleter.completeError(const IOException('broken pipe'));
+      await expectLater(write, throwsA(isA<IOException>()));
+    });
+
+    test('fails promptly when the child exits during a pending flush', () async {
+      final process = _FakeProcess();
+      final write = writeDesktopEngineLine(process, 'request');
+      process.completeExit(1);
+      await expectLater(write, throwsA(isA<StateError>()));
+    });
+
+    test('bounds a flush that remains blocked', () async {
+      final process = _FakeProcess();
+      await expectLater(
+        writeDesktopEngineLine(
+          process,
+          'request',
+          timeout: const Duration(milliseconds: 10),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+    });
+  });
 
   group('DesktopEngineService process lifecycle & zombie prevention [T2-7]', () {
     test('restart kills active process handle before nulling it', () {

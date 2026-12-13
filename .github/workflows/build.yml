@@ -203,6 +203,9 @@ jobs:
             ${{ matrix.target_arg }} \
             ${{ matrix.jsruntime_arg }}
 
+      - name: Verify packaged native runtimes
+        run: python3 tool/check_android_apk.py build/app/outputs/flutter-apk/app-release.apk --variant "${{ matrix.variant }}"
+
       - name: Prepare APK output
         env:
           ASSET_SUFFIX: ${{ inputs.asset_suffix }}

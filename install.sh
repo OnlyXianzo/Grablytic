@@ -27,7 +27,7 @@ need() { command -v "$1" >/dev/null 2>&1 || { log "missing required tool: $1"; e
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [--version X.Y.Z] [--uninstall] [--dry-run] [--no-verify] [--help]
+Usage: install.sh [--version X.Y.Z] [--uninstall] [--dry-run] [--no-verify] [--no-signature] [--help]
   --version X.Y.Z  install a pinned release (default: latest GitHub release)
   --uninstall      remove grablytic with the native package manager
                    (pre-rename v0.0.1 used package name `truestream` —
@@ -35,6 +35,8 @@ Usage: install.sh [--version X.Y.Z] [--uninstall] [--dry-run] [--no-verify] [--h
   --dry-run        print every action without executing (also: DRY_RUN=1)
   --no-verify      install even when no checksum (SHA256SUMS entry or digest) is published
                    (you accept TLS-only as your trust model — NOT recommended)
+  --no-signature   skip Sigstore provenance verification (you accept the risk)
+                   signed releases require the `sigstore` CLI (Python package)
   --help           this text
 One-liner: curl -fsSL https://raw.githubusercontent.com/OnlyXianzo/Grablytic/main/install.sh | bash
 EOF
@@ -42,12 +44,14 @@ EOF
 
 UNINSTALL=0
 NO_VERIFY="${NO_VERIFY:-0}"
+NO_SIGNATURE="${NO_SIGNATURE:-0}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --version)   VERSION="${2:?missing version}"; shift 2 ;;
     --uninstall) UNINSTALL=1; shift ;;
-    --dry-run)   DRY_RUN=1; shift ;;
-    --no-verify) NO_VERIFY=1; shift ;;
+    --dry-run)      DRY_RUN=1; shift ;;
+    --no-verify)    NO_VERIFY=1; shift ;;
+    --no-signature) NO_SIGNATURE=1; shift ;;
     --help|-h)   usage; exit 0 ;;
     *) log "unknown flag: $1"; usage; exit 1 ;;
   esac
@@ -202,6 +206,57 @@ else
   log "     curl -fsSL -o '$FILE' '$URL'"
   log "     sha256sum '$FILE'   # compare against a trusted source"
   exit 1
+fi
+
+# SHA-256 protects against transfer corruption but does not prove which
+# workflow produced the package. Verify the release's keyless Sigstore bundle
+# against the exact publishing workflow identity before installing. The
+# `sigstore` CLI is a separate prerequisite (Python package, >= 4.6 for the
+# current Rekor bundle format); do not silently downgrade to checksum-only.
+if [ "$NO_SIGNATURE" = "1" ]; then
+  log "WARNING: skipping Sigstore provenance verification (--no-signature)."
+elif [ "$DRY_RUN" = "1" ]; then
+  log "dry-run: skipping signature verification + install"
+else
+  SIG_FILE="$FILE.sigstore.json"
+  SIG_URL="$(pick_url "$SIG_FILE")"
+  if [ -z "$SIG_URL" ]; then
+    log "ERROR: release $TAG has no signature bundle for $FILE."
+    log "Historical unsigned releases require the explicit --no-signature option."
+    exit 1
+  fi
+  if ! command -v sigstore >/dev/null 2>&1; then
+    log "ERROR: signed-release verification requires the sigstore CLI (version 4.6+)."
+    log "Install it with: pipx install 'sigstore==4.6.0'"
+    log "To proceed without provenance verification, rerun with --no-signature."
+    exit 1
+  fi
+  SIGSTORE_VERSION="$(sigstore --version 2>/dev/null | awk '{print $2}')"
+  if [[ ! "$SIGSTORE_VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || \
+    (( BASH_REMATCH[1] < 4 || (BASH_REMATCH[1] == 4 && BASH_REMATCH[2] < 6) )); then
+    log "ERROR: sigstore CLI 4.6+ is required; found '${SIGSTORE_VERSION:-unknown}'."
+    log "Install it with: pipx install 'sigstore==4.6.0'"
+    exit 1
+  fi
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$SIG_FILE" "$SIG_URL"
+  VERIFIED=0
+  for REF in "refs/heads/main" "refs/tags/v${VER}"; do
+    IDENTITY="https://github.com/${REPO}/.github/workflows/publish-release.yml@${REF}"
+    if sigstore verify github \
+      --bundle "$SIG_FILE" \
+      --cert-identity "$IDENTITY" \
+      --repository "$REPO" \
+      --ref "$REF" \
+      "$FILE"; then
+      VERIFIED=1
+      break
+    fi
+  done
+  if [ "$VERIFIED" != "1" ]; then
+    log "ERROR: Sigstore verification failed for $FILE. Refusing to install."
+    exit 1
+  fi
+  log "Sigstore provenance verified for $FILE."
 fi
 
 run "${PM_INSTALL[@]}" "./$FILE"   # local path: apt resolves dependencies

@@ -97,10 +97,9 @@ List<String> _extractPlain(String text) {
 
 List<String> _extractCsv(String text) {
   final out = <String>[];
-  for (final rawLine in text.split(RegExp(r'\r\n|\r|\n'))) {
-    if (rawLine.trim().isEmpty) continue;
-    for (final cell in _splitCsvLine(rawLine)) {
-      final trimmed = cell.trim().replaceAll(RegExp(r'^"|"$'), '').trim();
+  for (final record in _parseCsvRecords(text)) {
+    for (final cell in record) {
+      final trimmed = cell.trim();
       if (trimmed.isEmpty) continue;
       var matched = false;
       for (final m in _urlPattern.allMatches(trimmed)) {
@@ -123,29 +122,59 @@ List<String> _extractCsv(String text) {
   return out;
 }
 
-/// Minimal quote-aware CSV line splitter (handles `"a,b"` and `""`).
-List<String> _splitCsvLine(String line) {
-  final cells = <String>[];
-  final buf = StringBuffer();
+/// Parses CSV records across the whole input, preserving newlines inside
+/// quoted fields. Comma, semicolon, and tab delimiters remain accepted to
+/// support the exporter formats this importer already handled.
+List<List<String>> _parseCsvRecords(String text) {
+  final records = <List<String>>[];
+  var record = <String>[];
+  final field = StringBuffer();
   var inQuotes = false;
-  for (var i = 0; i < line.length; i++) {
-    final ch = line[i];
+  var hasRecordContent = false;
+
+  void finishField() {
+    record.add(field.toString());
+    field.clear();
+    hasRecordContent = true;
+  }
+
+  void finishRecord() {
+    finishField();
+    if (hasRecordContent) records.add(record);
+    record = <String>[];
+    hasRecordContent = false;
+  }
+
+  for (var i = 0; i < text.length; i++) {
+    final ch = text[i];
+    if (i == 0 && ch == '\uFEFF') continue;
     if (ch == '"') {
-      if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
-        buf.write('"');
+      if (inQuotes && i + 1 < text.length && text[i + 1] == '"') {
+        field.write('"');
         i++;
       } else {
         inQuotes = !inQuotes;
       }
-    } else if ((ch == ',' || ch == ';' || ch == '\t') && !inQuotes) {
-      cells.add(buf.toString());
-      buf.clear();
-    } else {
-      buf.write(ch);
+      hasRecordContent = true;
+      continue;
     }
+    if (!inQuotes && (ch == ',' || ch == ';' || ch == '\t')) {
+      finishField();
+      continue;
+    }
+    if (!inQuotes && (ch == '\r' || ch == '\n')) {
+      finishRecord();
+      if (ch == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++;
+      continue;
+    }
+    field.write(ch);
+    if (ch.trim().isNotEmpty) hasRecordContent = true;
   }
-  cells.add(buf.toString());
-  return cells;
+
+  if (field.length > 0 || record.isNotEmpty || hasRecordContent) {
+    finishRecord();
+  }
+  return records;
 }
 
 // ---------------------------------------------------------------------------

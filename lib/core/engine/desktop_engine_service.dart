@@ -64,6 +64,50 @@ bool isFastLaneMethod(String method) =>
     method == EngineMethods.pauseDownload ||
     method == EngineMethods.queueStatus;
 
+/// Write one JSON-RPC line and wait until the process sink accepts it.
+///
+/// Dart's IOSink can report pipe errors asynchronously, and `flush()` can
+/// remain pending if its consumer exits during the write (SDK issue #64987).
+/// Observe both the flush and process exit, catch synchronous sink failures in
+/// the zone, and bound backpressure so the serialized request queue cannot
+/// wedge forever.
+@visibleForTesting
+Future<void> writeDesktopEngineLine(
+  Process process,
+  String line, {
+  Duration timeout = const Duration(seconds: 5),
+}) async {
+  final flushed = Completer<void>();
+  void fail(Object error, StackTrace stackTrace) {
+    if (!flushed.isCompleted) flushed.completeError(error, stackTrace);
+  }
+
+  final exited = process.exitCode.then<void>((code) {
+    throw StateError('Engine exited with code $code during stdin write');
+  });
+  // Attach the error listeners before touching the sink; a synchronous write
+  // failure must not escape to the root zone before Future.any is listening.
+  final writeDone = Future.any<void>([flushed.future, exited]);
+  runZonedGuarded(() {
+    process.stdin.writeln(line);
+    process.stdin.flush().then<void>(
+      (_) {
+        if (!flushed.isCompleted) flushed.complete();
+      },
+      onError: fail,
+    );
+  }, fail);
+
+  try {
+    await writeDone.timeout(timeout);
+  } on TimeoutException {
+    throw TimeoutException(
+      'Engine stdin did not flush within ${timeout.inSeconds}s',
+      timeout,
+    );
+  }
+}
+
 class DesktopEngineService implements EngineService {
   final String _pythonPath;
   final String? _workingDirectory;
@@ -706,8 +750,15 @@ class DesktopEngineService implements EngineService {
     Future<void> writeRequest() async {
       final proc = _process;
       if (proc == null) throw StateError('engine process died before write');
-      proc.stdin.writeln(request);
-      proc.stdin.flush();
+      try {
+        await writeDesktopEngineLine(proc, request);
+      } catch (_) {
+        // A failed/blocked stdin is no longer a usable transport. Kill and
+        // clear this process so pending requests fail and later calls restart
+        // cleanly instead of queueing behind a broken sink.
+        if (identical(_process, proc)) _restart();
+        rethrow;
+      }
     }
 
     if (isFastLaneMethod(method)) {
