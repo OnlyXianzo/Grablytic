@@ -1774,6 +1774,11 @@ def pause_download(download_id: str) -> dict:
     return {"success": True, "download_id": download_id, "pausing": True}
 
 
+def _require_active_download(cancel, *, cause=None) -> None:
+    if cancel.is_set():
+        raise KeyboardInterrupt("Download cancelled by user") from cause
+
+
 def _run_download_attempts(
     url,
     download_id: str,
@@ -1795,14 +1800,12 @@ def _run_download_attempts(
         ydl_logger = YDLogger(log, download_id=download_id)
         opts["logger"] = ydl_logger
         try:
-            if cancel.is_set():
-                raise KeyboardInterrupt("Download cancelled by user")
+            _require_active_download(cancel)
 
             # Run the control hook before reporting progress so a terminal
             # pause cannot be followed by a sample from the same write.
             def control_hook(progress):
-                if cancel.is_set():
-                    raise KeyboardInterrupt("Download cancelled by user")
+                _require_active_download(cancel)
                 _check_transfer_pause(download_id, progress, opts, cancel)
 
             ydl = YoutubeDL(
@@ -1814,8 +1817,7 @@ def _run_download_attempts(
             )
             ydl.download([url])
         except Exception as exc:
-            if cancel.is_set():
-                raise KeyboardInterrupt("Download cancelled by user") from exc
+            _require_active_download(cancel, cause=exc)
             error = classify_error(exc)
             if _maybe_retry_transient(error, attempts_made, cancel, download_id):
                 continue
@@ -1829,8 +1831,7 @@ def _run_download_attempts(
             )
             return None
 
-        if cancel.is_set():
-            raise KeyboardInterrupt("Download cancelled by user")
+        _require_active_download(cancel)
         single_error = _single_item_error(url, opts, config, ydl_logger)
         if single_error is None:
             return attempts_made, ydl_logger

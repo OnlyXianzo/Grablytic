@@ -202,6 +202,6 @@ class GuardedYoutubeDL(_YoutubeDL):
         self._check_cancelled()
         return super().urlopen(req)
 
-    def process_info(self, info_dict):
+    def process_info(self, info_dict) -> None:
         self._check_cancelled()
-        return super().process_info(info_dict)
+        super().process_info(info_dict)
