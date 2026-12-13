@@ -63,10 +63,13 @@ class RecentDownloadsCard extends ConsumerWidget {
                         ],
                       ],
                     ),
-              loading: () => const Padding(
-                padding: EdgeInsets.symmetric(vertical: GrablyticSpacing.md),
-                child: LinearProgressIndicator(
-                  semanticsLabel: 'Loading recent downloads',
+              loading: () => Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: GrablyticSpacing.md,
+                ),
+                child: Text(
+                  'Loading recent downloads…',
+                  style: theme.textTheme.supporting,
                 ),
               ),
               error: (_, _) => Align(

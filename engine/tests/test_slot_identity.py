@@ -27,6 +27,7 @@ import grablytic_engine.downloader as dl_mod
 def _engine_env(tmp_path, monkeypatch):
     """Live engine state with a hook-blind wedging FakeYDL (gate-controlled)."""
     gate = threading.Event()
+    entered_download = threading.Event()
 
     ffmpeg = tmp_path / "ffmpeg"
     ffmpeg.write_text("#!/bin/sh\nexit 0\n")
@@ -54,11 +55,12 @@ def _engine_env(tmp_path, monkeypatch):
             self.hooks.append(fn)
 
         def download(self, urls):
+            entered_download.set()
             gate.wait(timeout=30)  # wedge until the test releases
 
     monkeypatch.setattr(dl_mod, "YoutubeDL", FakeYDL)
     try:
-        yield {"gate": gate}
+        yield {"gate": gate, "entered_download": entered_download}
     finally:
         gate.set()
         deadline = time.time() + 10
@@ -120,6 +122,7 @@ def test_admission_mints_unique_slot_tokens(_engine_env):
 def test_stale_worker_finally_does_not_close_reused_slot(_engine_env):
     dl_mod.start_download(url="https://x.test/s1", download_id="slot-1")
     worker_a = _wait_alive("slot-1")
+    assert _engine_env["entered_download"].wait(timeout=5)
     old_res_q = dl_mod._active_downloads["slot-1"]["result_queue"]
 
     # Wedge, then request cancel (worker stays blocked; terminal pending).
