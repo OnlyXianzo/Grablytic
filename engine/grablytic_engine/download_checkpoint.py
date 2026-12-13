@@ -12,6 +12,17 @@ from grablytic_engine.logger import get_logger
 log = get_logger("grablytic_engine.download_checkpoint")
 
 
+def _is_fingerprint(item):
+    return (
+        isinstance(item, list)
+        and len(item) == 3
+        and isinstance(item[0], str)
+        and isinstance(item[1], int)
+        and item[1] > 0
+        and isinstance(item[2], int)
+    )
+
+
 class DownloadCheckpoint:
     def __init__(self, data_dir, output_dir, job_key):
         self.database = Path(data_dir) / "download_checkpoints.sqlite3"
@@ -59,7 +70,7 @@ class DownloadCheckpoint:
         if any(item is None for item in fingerprints):
             return
         try:
-            with closing(sqlite3.connect(self.database, timeout=2)) as db, db:
+            with closing(sqlite3.connect(self.database, timeout=2)) as db:
                 db.execute(
                     "CREATE TABLE IF NOT EXISTS completed ("
                     "job TEXT NOT NULL, media TEXT NOT NULL, outputs TEXT NOT NULL, "
@@ -69,6 +80,7 @@ class DownloadCheckpoint:
                     "INSERT OR REPLACE INTO completed VALUES (?, ?, ?)",
                     (self.job_key, media_id, json.dumps(fingerprints)),
                 )
+                db.commit()
         except sqlite3.Error as error:
             log.warn(f"Could not save download checkpoint ({type(error).__name__})")
 
@@ -87,19 +99,10 @@ class DownloadCheckpoint:
             files = json.loads(row[0])
             if not isinstance(files, list) or not files:
                 return None
-            if not all(
-                isinstance(item, list)
-                and len(item) == 3
-                and isinstance(item[0], str)
-                and isinstance(item[1], int)
-                and item[1] > 0
-                and isinstance(item[2], int)
-                for item in files
-            ):
+            if not all(_is_fingerprint(item) for item in files):
                 return None
             # A moved or deleted output is still a completed transfer. Only
             # return paths that can safely be attached to the history record.
             return [item[0] for item in files if self._fingerprint(item[0]) == item]
         except (sqlite3.Error, ValueError, TypeError, IndexError):
             return None
-        return None
