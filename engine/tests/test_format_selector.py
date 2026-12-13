@@ -81,21 +81,21 @@ class TestBuildFormatString:
 
     @staticmethod
     def test_format_code_override_wins_over_ladder():
-        cfg = {"audio_only": False, "quality_ceiling": "720p",
-               "format_code": "bestvideo[height<=1080]+bestaudio/best"}
-        assert build_format_string(cfg) == \
-            "bestvideo[height<=1080]+bestaudio/best"
+        cfg = {
+            "audio_only": False,
+            "quality_ceiling": "720p",
+            "format_code": "bestvideo[height<=1080]+bestaudio/best",
+        }
+        assert build_format_string(cfg) == "bestvideo[height<=1080]+bestaudio/best"
 
     @staticmethod
     def test_format_code_none_falls_back_to_ladder():
-        cfg = {"audio_only": False, "quality_ceiling": "720p",
-               "format_code": None}
+        cfg = {"audio_only": False, "quality_ceiling": "720p", "format_code": None}
         assert "height<=720" in build_format_string(cfg)
 
     @staticmethod
     def test_explicit_id_beats_format_code():
-        cfg = {"explicit_format_id": "137",
-               "format_code": "bestvideo+bestaudio/best"}
+        cfg = {"explicit_format_id": "137", "format_code": "bestvideo+bestaudio/best"}
         assert build_format_string(cfg) == "137/best"
 
     @staticmethod
@@ -151,17 +151,33 @@ class TestPortraitLadderSelection:
 
     @staticmethod
     def _v(fid, w, h, tbr):
-        d = {"format_id": fid, "url": f"http://x/{fid}", "ext": "mp4",
-             "width": w, "height": h, "vcodec": "avc1.640028",
-             "acodec": "none", "tbr": tbr, "protocol": "https",
-             "aspect_ratio": round(w / h, 2)}
+        d = {
+            "format_id": fid,
+            "url": f"http://x/{fid}",
+            "ext": "mp4",
+            "width": w,
+            "height": h,
+            "vcodec": "avc1.640028",
+            "acodec": "none",
+            "tbr": tbr,
+            "protocol": "https",
+            "aspect_ratio": round(w / h, 2),
+        }
         return d
 
     @staticmethod
     def _a():
-        return {"format_id": "dash-a", "url": "http://x/a.m4a", "ext": "m4a",
-                "vcodec": "none", "acodec": "mp4a.40.2", "abr": 128,
-                "tbr": 128, "protocol": "https", "aspect_ratio": None}
+        return {
+            "format_id": "dash-a",
+            "url": "http://x/a.m4a",
+            "ext": "m4a",
+            "vcodec": "none",
+            "acodec": "mp4a.40.2",
+            "abr": 128,
+            "tbr": 128,
+            "protocol": "https",
+            "aspect_ratio": None,
+        }
 
     @staticmethod
     def _select(formats, spec):
@@ -173,26 +189,33 @@ class TestPortraitLadderSelection:
         ctx = {
             "formats": fs,
             "has_merged_format": any(
-                "none" not in (f.get("acodec"), f.get("vcodec")) for f in fs),
+                "none" not in (f.get("acodec"), f.get("vcodec")) for f in fs
+            ),
             "incomplete_formats": (
                 all(f.get("vcodec") == "none" for f in fs)
-                or all(f.get("acodec") == "none" for f in fs)),
+                or all(f.get("acodec") == "none" for f in fs)
+            ),
         }
         return list(ydl.build_format_selector(spec)(ctx))
 
     def test_old_ladder_goes_audio_only_on_portrait_hi_only(self):
         # Red pin for the field report: 720x1280 + 1080x1920 only.
-        formats = [self._v("dash-1080v", 1080, 1920, 8000),
-                   self._v("dash-720v", 720, 1280, 4500), self._a()]
+        formats = [
+            self._v("dash-1080v", 1080, 1920, 8000),
+            self._v("dash-720v", 720, 1280, 4500),
+            self._a(),
+        ]
         picked = TestPortraitLadderSelection._select(formats, self.OLD_1080P)
         assert picked, "old ladder should resolve (to audio)"
         assert all(f["vcodec"] == "none" for f in picked)
 
     def test_new_ladder_merges_full_portrait_video(self):
-        formats = [self._v("dash-1080v", 1080, 1920, 8000),
-                   self._v("dash-720v", 720, 1280, 4500), self._a()]
-        spec = build_format_string(
-            {"audio_only": False, "quality_ceiling": "1080p"})
+        formats = [
+            self._v("dash-1080v", 1080, 1920, 8000),
+            self._v("dash-720v", 720, 1280, 4500),
+            self._a(),
+        ]
+        spec = build_format_string({"audio_only": False, "quality_ceiling": "1080p"})
         picked = self._select(formats, spec)
         # A merge resolves to one dict with a joined id ("a+b").
         ids = "+".join(f["format_id"] for f in picked)
@@ -201,21 +224,25 @@ class TestPortraitLadderSelection:
 
     def test_new_ladder_prefers_portrait_best_over_low_variant(self):
         # A 540x960 variant must not win over 1080x1920 at 1080p.
-        formats = [self._v("dash-1080v", 1080, 1920, 8000),
-                   self._v("dash-720v", 720, 1280, 4500),
-                   self._v("dash-540v", 540, 960, 2000), self._a()]
-        spec = build_format_string(
-            {"audio_only": False, "quality_ceiling": "1080p"})
+        formats = [
+            self._v("dash-1080v", 1080, 1920, 8000),
+            self._v("dash-720v", 720, 1280, 4500),
+            self._v("dash-540v", 540, 960, 2000),
+            self._a(),
+        ]
+        spec = build_format_string({"audio_only": False, "quality_ceiling": "1080p"})
         picked = self._select(formats, spec)
         ids = "+".join(f["format_id"] for f in picked)
         assert "dash-1080v" in ids, ids
         assert "dash-540v" not in ids, ids
 
     def test_new_ladder_landscape_unchanged(self):
-        formats = [self._v("hd-1080v", 1920, 1080, 6000),
-                   self._v("hd-540v", 960, 540, 1500), self._a()]
-        spec = build_format_string(
-            {"audio_only": False, "quality_ceiling": "1080p"})
+        formats = [
+            self._v("hd-1080v", 1920, 1080, 6000),
+            self._v("hd-540v", 960, 540, 1500),
+            self._a(),
+        ]
+        spec = build_format_string({"audio_only": False, "quality_ceiling": "1080p"})
         picked = self._select(formats, spec)
         ids = "+".join(f["format_id"] for f in picked)
         assert "hd-1080v" in ids, ids
@@ -223,17 +250,23 @@ class TestPortraitLadderSelection:
     def test_new_ladder_never_resolves_audio_only(self):
         # Whatever misses, a video intent must not come back audio-only.
         listings = [
-            [self._v("dash-1080v", 1080, 1920, 8000),
-             self._v("dash-720v", 720, 1280, 4500), self._a()],
+            [
+                self._v("dash-1080v", 1080, 1920, 8000),
+                self._v("dash-720v", 720, 1280, 4500),
+                self._a(),
+            ],
             [self._v("l4k", 3840, 2160, 20000), self._a()],
         ]
         for ceiling in ("480p", "720p", "1080p", "4k"):
             spec = build_format_string(
-                {"audio_only": False, "quality_ceiling": ceiling})
+                {"audio_only": False, "quality_ceiling": ceiling}
+            )
             for formats in listings:
                 picked = self._select(formats, spec)
-                assert not picked or any(
-                    f["vcodec"] != "none" for f in picked), (ceiling, spec)
+                assert not picked or any(f["vcodec"] != "none" for f in picked), (
+                    ceiling,
+                    spec,
+                )
 
 
 class TestGetFormatsPlaylist:
@@ -245,18 +278,31 @@ class TestGetFormatsPlaylist:
         def gen():
             yield {
                 "formats": [
-                    {"format_id": "137", "vcodec": "avc1", "acodec": "none", "height": 1080},
-                    {"format_id": "140", "vcodec": "none", "acodec": "mp4a", "abr": 128},
+                    {
+                        "format_id": "137",
+                        "vcodec": "avc1",
+                        "acodec": "none",
+                        "height": 1080,
+                    },
+                    {
+                        "format_id": "140",
+                        "vcodec": "none",
+                        "acodec": "mp4a",
+                        "abr": 128,
+                    },
                 ]
             }
 
         class MockYDL:
             def __init__(self, opts):
                 pass
+
             def __enter__(self):
                 return self
+
             def __exit__(self, *args):
                 pass
+
             def extract_info(self, url, download=False):
                 return {
                     "_type": "playlist",

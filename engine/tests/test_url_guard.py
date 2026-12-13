@@ -52,7 +52,10 @@ class TestProxy:
     def test_valid_proxies_preserved():
         assert sanitized_proxy("http://proxy.test:8080") == "http://proxy.test:8080"
         assert sanitized_proxy("socks5h://127.0.0.1:9050") == "socks5h://127.0.0.1:9050"
-        assert sanitized_proxy("http://user:pw@proxy.test:3128") == "http://user:pw@proxy.test:3128"
+        assert (
+            sanitized_proxy("http://user:pw@proxy.test:3128")
+            == "http://user:pw@proxy.test:3128"
+        )
 
     @staticmethod
     def test_garbage_dropped():
@@ -72,7 +75,10 @@ class TestArchive:
     @staticmethod
     def test_outside_rejected(tmp_path):
         assert safe_archive_path("/etc/cron.d/evil", str(tmp_path)) is None
-        assert safe_archive_path(str(tmp_path / ".." / "escape.txt"), str(tmp_path)) is None
+        assert (
+            safe_archive_path(str(tmp_path / ".." / "escape.txt"), str(tmp_path))
+            is None
+        )
 
     @staticmethod
     def test_directory_rejected(tmp_path):
@@ -98,8 +104,7 @@ class TestWiring:
 
         monkeypatch.setattr(dl_mod.threading, "Thread", _SpyThread)
         try:
-            r = dl_mod.start_download(
-                url="file:///etc/passwd", download_id="ssrf-1")
+            r = dl_mod.start_download(url="file:///etc/passwd", download_id="ssrf-1")
             assert r["success"] is False
             assert r["error_type"] == "ERROR_INVALID_PARAM"
             assert started == []
@@ -110,6 +115,7 @@ class TestWiring:
     @staticmethod
     def test_get_formats_rejects_ssrf_without_network():
         from grablytic_engine.formats import get_formats
+
         r = get_formats("http://169.254.169.254/x")
         assert r["success"] is False
         assert r["error_type"] == "ERROR_INVALID_PARAM"
@@ -120,12 +126,16 @@ class TestWiring:
             load_site_profiles,
             load_site_profiles_from_url,
         )
-        assert load_site_profiles_from_url("file:///tmp/evil.json") == load_site_profiles()
+
+        assert (
+            load_site_profiles_from_url("file:///tmp/evil.json") == load_site_profiles()
+        )
 
     @staticmethod
     def test_opts_builder_contains_archive_and_drops_bad_proxy(tmp_path):
         from grablytic_engine.opts_builder import build_ydl_opts
         from grablytic_engine.paths import set_paths
+
         set_paths(
             data_dir=str(tmp_path),
             output_dir=str(tmp_path),
@@ -136,11 +146,11 @@ class TestWiring:
         # not remote input); malformed proxies are dropped.
         custom = str(tmp_path / "custom_archive.txt")
         opts = build_ydl_opts(
-            config={"use_archive": True, "archive_path": custom,
-                    "proxy": "not a url"},
+            config={"use_archive": True, "archive_path": custom, "proxy": "not a url"},
             url="https://www.youtube.com/watch?v=abc123XYZ_-",
         )
         import os as _os
+
         assert opts["download_archive"] == _os.path.abspath(custom)
         assert "proxy" not in opts
         # Directories are never valid archive targets.

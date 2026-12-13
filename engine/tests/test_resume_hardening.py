@@ -51,10 +51,12 @@ class TestResumeHardening:
 
         info_file = target_dir / "Awesome_Song.info.json"
         info_file.write_text(
-            json.dumps({
-                "webpage_url": "https://www.youtube.com/watch?v=awesome123",
-                "title": "Awesome Song",
-            }),
+            json.dumps(
+                {
+                    "webpage_url": "https://www.youtube.com/watch?v=awesome123",
+                    "title": "Awesome Song",
+                }
+            ),
             encoding="utf-8",
         )
 
@@ -75,10 +77,12 @@ class TestResumeHardening:
 
         info_file = target_dir / "clip.info.json"
         info_file.write_text(
-            json.dumps({
-                "url": "https://rr3---sn-4g5ednss.googlevideo.com/videoplayback?expire=123",
-                "original_url": "https://youtu.be/short123",
-            }),
+            json.dumps(
+                {
+                    "url": "https://rr3---sn-4g5ednss.googlevideo.com/videoplayback?expire=123",
+                    "original_url": "https://youtu.be/short123",
+                }
+            ),
             encoding="utf-8",
         )
 

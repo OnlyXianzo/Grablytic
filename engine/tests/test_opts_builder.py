@@ -15,16 +15,20 @@ def reset_paths(monkeypatch):
     monkeypatch.setattr(
         os.path,
         "isfile",
-        lambda path: True
-        if path in ("/usr/bin/ffmpeg", "/usr/bin/aria2c")
-        else original_isfile(path),
+        lambda path: (
+            True
+            if path in ("/usr/bin/ffmpeg", "/usr/bin/aria2c")
+            else original_isfile(path)
+        ),
     )
     monkeypatch.setattr(
         os,
         "access",
-        lambda path, mode: True
-        if path in ("/usr/bin/ffmpeg", "/usr/bin/aria2c")
-        else original_access(path, mode),
+        lambda path, mode: (
+            True
+            if path in ("/usr/bin/ffmpeg", "/usr/bin/aria2c")
+            else original_access(path, mode)
+        ),
     )
     monkeypatch.setattr(shutil, "which", lambda *args, **kwargs: None)
     _paths["data_dir"] = None
