@@ -90,11 +90,13 @@ Future<void> writeDesktopEngineLine(
   final writeDone = Future.any<void>([flushed.future, exited]);
   runZonedGuarded(() {
     process.stdin.writeln(line);
-    process.stdin.flush().then<void>(
-      (_) {
-        if (!flushed.isCompleted) flushed.complete();
-      },
-      onError: fail,
+    unawaited(
+      process.stdin.flush().then<void>(
+        (_) {
+          if (!flushed.isCompleted) flushed.complete();
+        },
+        onError: fail,
+      ),
     );
   }, fail);
 

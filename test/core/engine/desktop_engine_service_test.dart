@@ -36,9 +36,12 @@ class _ControlledSink implements IOSink {
   void add(List<int> data) {}
 
   @override
-  void addError(Object error, [StackTrace? stackTrace]) {
+  void addError(Object? error, [StackTrace? stackTrace]) {
     if (!flushCompleter.isCompleted) {
-      flushCompleter.completeError(error, stackTrace);
+      flushCompleter.completeError(
+        error ?? StateError('null sink error'),
+        stackTrace,
+      );
     }
   }
 
@@ -127,8 +130,12 @@ void main() {
     test('waits for flush before completing', () async {
       final process = _FakeProcess();
       var completed = false;
-      final write = writeDesktopEngineLine(process, '{"method":"ping"}')
-        ..then((_) => completed = true);
+      final write = writeDesktopEngineLine(
+        process,
+        '{"method":"ping"}',
+      ).then<void>((_) {
+        completed = true;
+      });
 
       expect(process._stdin.writes, ['{"method":"ping"}\n']);
       await Future<void>.delayed(Duration.zero);
@@ -141,7 +148,9 @@ void main() {
     test('propagates asynchronous flush failures', () async {
       final process = _FakeProcess();
       final write = writeDesktopEngineLine(process, 'request');
-      process._stdin.flushCompleter.completeError(const IOException('broken pipe'));
+      process._stdin.flushCompleter.completeError(
+        const FileSystemException('broken pipe'),
+      );
       await expectLater(write, throwsA(isA<IOException>()));
     });
 
