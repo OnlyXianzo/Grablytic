@@ -262,8 +262,6 @@ def _install_ffmpeg_seam_primary() -> str:
     Returns the seam name on success, raises on failure. The seam is
     verified: the attribute must have existed and the assignment must stick.
     """
-    import yt_dlp.postprocessor.ffmpeg as yt_ffmpeg
-
     pp_cls = getattr(yt_ffmpeg, "FFmpegPostProcessor", None)
     if pp_cls is None:
         raise AttributeError(
@@ -299,8 +297,6 @@ def _install_ffmpeg_seam_primary() -> str:
 
 def _install_ffmpeg_seam_fallback() -> str:
     """Serialize ffmpeg/ffprobe process spawns when the primary seam is absent."""
-    from yt_dlp.utils import Popen
-
     original_descriptor = Popen.__dict__.get("run")
     if isinstance(original_descriptor, classmethod) and getattr(
         original_descriptor.__func__, "grablytic_ffmpeg_gate", False
