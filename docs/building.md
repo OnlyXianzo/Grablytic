@@ -26,6 +26,7 @@
 | **Deno** (JS runtime) | Bundled in jniLibs (`libdeno.so`, in `-deno` and `universal` APKs) | Auto-downloaded on first launch (SHA-256 verified) |
 | **aria2c** | System/`bin/` path (optional) | Auto-downloaded on first launch (SHA-256 verified) |
 | **QuickJS** | Not bundled (`python-quickjs` has no Android wheel) | Optional (`qjs` on PATH) |
+| **Sigstore CLI 4.6+** | — | Required by `install.sh` to verify signed Linux release assets (`pipx install sigstore==4.6.0`) |
 
 Custom binary paths can be configured in **Settings → Binaries**.
 On Android, bundled jniLibs paths always win (only APK-origin files

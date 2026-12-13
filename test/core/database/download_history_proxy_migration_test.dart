@@ -44,6 +44,57 @@ void main() {
     });
   });
 
+  test('v8 to v9 migration scrubs once-upgraded history configs', () async {
+    final dbPath = DownloadHistoryDb.dbPathForTesting!;
+    final oldDb = await openDatabase(
+      dbPath,
+      version: 8,
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE downloads (
+            id TEXT PRIMARY KEY,
+            url TEXT NOT NULL,
+            title TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            configJson TEXT
+          )
+        ''');
+      },
+    );
+    await oldDb.insert('downloads', {
+      'id': 'v8-secret',
+      'url': 'https://video.test/v8',
+      'title': 'V8 item',
+      'timestamp': '2026-10-01T00:00:00.000Z',
+      'configJson': jsonEncode({
+        'format': 'best',
+        'proxy': 'http://user:pw@proxy.test:8080',
+        'nested': {'proxy_password': 'pw', 'keep': true},
+      }),
+    });
+    await oldDb.close();
+
+    final migrated = await DownloadHistoryDb.instance.getById('v8-secret');
+    expect(migrated, isNotNull);
+    expect(jsonDecode(migrated!.configJson!), {
+      'format': 'best',
+      'nested': {'keep': true},
+    });
+    final upgradedDb = await DownloadHistoryDb.instance.database;
+    expect(await upgradedDb.getVersion(), 9);
+
+    await DownloadHistoryDb.instance.closeForTesting();
+    final reopened = await DownloadHistoryDb.instance.getById('v8-secret');
+    expect(jsonDecode(reopened!.configJson!), {
+      'format': 'best',
+      'nested': {'keep': true},
+    });
+    expect(
+      await (await DownloadHistoryDb.instance.database).getVersion(),
+      9,
+    );
+  });
+
   test(
     'v4 upgrade removes persisted proxy credentials and keeps other config',
     () async {

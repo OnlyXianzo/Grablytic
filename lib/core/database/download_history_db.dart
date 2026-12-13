@@ -200,7 +200,7 @@ class DownloadHistoryDb {
   /// the v8 indexes existed in `onUpgrade` while `version` still said 7,
   /// so an existing install never migrated and only fresh installs got
   /// the indexes (which is exactly what the new test suite measured).
-  static const int schemaVersion = 8;
+  static const int schemaVersion = 9;
 
   DownloadHistoryDb._();
   static final DownloadHistoryDb instance = DownloadHistoryDb._();
@@ -395,9 +395,14 @@ class DownloadHistoryDb {
           // the whole table, i.e. cost that grows with history.
           await _createListingIndexes(db);
         }
+        if (oldVersion < 9) {
+          // v8 -> v9: remove proxy settings from saved download configs.
+          // This can touch every history row, so keep it in the one-time
+          // migration rather than rescanning history on every app launch.
+          await _stripLegacyProxyConfigs(db);
+        }
       },
     );
-    await _stripLegacyProxyConfigs(db);
     _fts4Enabled = await _validateDownloadsFts4(db);
     return db;
   }
@@ -426,12 +431,21 @@ class DownloadHistoryDb {
   }
 
   Future<void> _stripLegacyProxyConfigs(Database db) async {
-    try {
+    const pageSize = 500;
+    String? afterId;
+    while (true) {
       final rows = await db.query(
         'downloads',
         columns: ['id', 'configJson'],
-        where: 'configJson IS NOT NULL',
+        where: afterId == null
+            ? 'configJson IS NOT NULL'
+            : 'configJson IS NOT NULL AND id > ?',
+        whereArgs: afterId == null ? null : [afterId],
+        orderBy: 'id ASC',
+        limit: pageSize,
       );
+      if (rows.isEmpty) return;
+
       final batch = db.batch();
       var changed = false;
       for (final row in rows) {
@@ -448,8 +462,8 @@ class DownloadHistoryDb {
         }
       }
       if (changed) await batch.commit(noResult: true);
-    } catch (_) {
-      // A damaged legacy config must not prevent the history DB from opening.
+      afterId = rows.last['id'] as String;
+      if (rows.length < pageSize) return;
     }
   }
 
