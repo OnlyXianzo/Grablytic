@@ -4,6 +4,15 @@ Releases, newest first. Each section follows
 [`release-notes.md`](release-notes.md): what changed for someone installing
 this build, then the upgrade notes, then anything still broken.
 
+## Unreleased
+
+- Retrying an interrupted download or playlist skips items that finished before
+  the app closed, even if their files were moved or deleted. Choose a fresh
+  download to fetch those items again.
+- yt-dlp can use an installed QuickJS command-line executable. Android Settings
+  explains when downloads fall back to the built-in downloader because aria2c
+  is unavailable.
+
 ## Errata (2026-12-06)
 
 Corrections to historical notes below (kept outside versioned release sections

@@ -24,12 +24,17 @@
 | **FFmpeg** | Bundled in jniLibs (`libffmpeg.so`, SHA-256 pinned) | Auto-downloaded on first launch (SHA-256 verified) |
 | **Node.js** (JS runtime) | Bundled in jniLibs (`libnode.so`, primary on Android) | System `node` on PATH (fallback) |
 | **Deno** (JS runtime) | Bundled in jniLibs (`libdeno.so`, in `-deno` and `universal` APKs) | Auto-downloaded on first launch (SHA-256 verified) |
-| **aria2c** | System/`bin/` path (optional) | Auto-downloaded on first launch (SHA-256 verified) |
-| **QuickJS** | Not bundled (`python-quickjs` has no Android wheel) | Optional (`qjs` on PATH) |
+| **aria2c** | Unavailable in stock builds | Auto-downloaded on first launch (SHA-256 verified) |
+| **QuickJS** | No executable bundled | Optional (`qjs` on PATH) |
 
 Custom binary paths can be configured in **Settings → Binaries**.
-On Android, bundled jniLibs paths always win (only APK-origin files
-execute on targetSdk > 28).
+On Android, bundled binaries execute from the app's native library directory.
+An independently installed app such as Termux keeps its Node.js and Deno
+executables in its own sandbox. Grablytic cannot use those as local executable
+paths. A companion app would need an explicit IPC interface and permission.
+On desktop, Grablytic can use a compatible runtime installed on its process PATH.
+yt-dlp needs the `qjs` command-line executable. The Python QuickJS binding
+does not provide it.
 
 ## Clone & Setup
 
@@ -330,7 +335,7 @@ gh workflow run "Publish Release Assets" --ref main -f tag_name=v0.0.7 -f run_id
 - **Python bundling (Android)**: `ChaquoPy` Gradle plugin compiles `engine/` into the APK. `yt-dlp` is installed via `pip {}` block in `build.gradle.kts`.
 - **Native bundling (Android)**: `packages.gradle.kts` + `BinaryPackageManager.kt`. Binaries run **in place** from `nativeLibraryDir`; `LD_LIBRARY_PATH` points at the extracted `usr/lib` tree.
 - **Python bundling (Desktop)**: Only `grablytic_engine` source is copied alongside the release binary. The host must have Python 3.11+ available, and `grablytic_engine` must sit beside the binary for the engine process and bootstrapper to start.
-- **Binary bootstrapper**: FFmpeg, aria2c (and Deno on desktop) are downloaded at runtime, SHA-256 verified (fail-closed, no checksum = no install), and extracted with Zip/Tar-Slip guards. Users can also point to custom paths in Settings.
+- **Desktop binary bootstrapper**: FFmpeg, aria2c and Deno are downloaded at runtime, SHA-256 verified (fail-closed, no checksum = no install), and extracted with Zip/Tar-Slip guards. Users can also point to custom paths in Settings.
 - **JS runtimes**: On Android, `node` is checked before `deno` (Node links cleanly on Bionic; `-deno` variants ship only `libdeno.so`). On desktop, `deno` comes first, then `qjs` on `PATH`, then `node`. `remote_components=ejs:github` keeps challenge solvers fresh. See `docs/JS_RUNTIMES_ANDROID_RESEARCH.md`.
 - **FFmpeg**: Required for media processing (merging, remuxing). ~25-35 MB.
 - **aria2c**: Download accelerator for faster concurrent chunked downloads. ~3-5 MB. Never used for DASH/HLS (native downloader instead).

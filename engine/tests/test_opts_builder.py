@@ -811,3 +811,15 @@ def test_aria2c_enabled_without_binary_warns_with_reason():
     assert any(
         "aria2c" in m and ("missing" in m or "not executable" in m) for m in messages
     ), f"expected aria2c-missing WARN, got: {messages}"
+
+
+def test_quickjs_cli_does_not_require_python_binding(monkeypatch, tmp_path):
+    qjs = tmp_path / "qjs"
+    qjs.write_text("")
+    qjs.chmod(0o755)
+    monkeypatch.setattr(
+        "grablytic_engine.opts_builder.shutil_which",
+        lambda name: str(qjs) if name == "qjs" else None,
+    )
+    opts = build_ydl_opts()
+    assert opts["js_runtimes"] == {"quickjs": {"path": str(qjs)}}
