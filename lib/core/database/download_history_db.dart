@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -207,6 +208,11 @@ class DownloadHistoryDb {
 
   Database? _db;
   bool _fts4Enabled = false;
+  final _changes = StreamController<int>.broadcast();
+  int _revision = 0;
+  Stream<int> get changes => _changes.stream;
+
+  void _notifyChanges() => _changes.add(++_revision);
 
   @visibleForTesting
   bool get fts4EnabledForTesting => _fts4Enabled;
@@ -584,7 +590,7 @@ class DownloadHistoryDb {
   /// so the two-step form is the portable equivalent.
   Future<int> insert(DownloadRecord record) async {
     final db = await database;
-    return db.transaction((txn) async {
+    final count = await db.transaction((txn) async {
       final updated = await txn.update(
         'downloads',
         record.toMap(),
@@ -594,6 +600,8 @@ class DownloadHistoryDb {
       if (updated > 0) return updated;
       return txn.insert('downloads', record.toMap());
     });
+    _notifyChanges();
+    return count;
   }
 
   Future<int> update(DownloadRecord record) async {
@@ -604,26 +612,41 @@ class DownloadHistoryDb {
 
   Future<int> delete(String id) async {
     final db = await database;
-    return db.delete('downloads', where: 'id = ?', whereArgs: [id]);
+    final count = await db.delete(
+      'downloads',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    if (count > 0) _notifyChanges();
+    return count;
   }
 
-  /// Sweeps every non-terminal download in SQLite to 'interrupted' on
-  /// process death / app startup. 'pending' rows (default-constructed
-  /// items persisted before admission) and 'cancelling' rows would
-  /// otherwise survive as zombies — never resumed, never shown.
-  /// Returns the number of affected rows.
+  /// Makes interrupted transfers eligible for recovery after startup.
+  /// A saved cancellation is finalized because its worker has exited.
   Future<int> sweepActiveToInterrupted({String? now}) async {
     final db = await database;
     final timestamp = now ?? utcNowIso();
-    return db.update(
-      'downloads',
-      {
-        'status': 'interrupted',
-        'updatedAt': timestamp,
-      },
-      where: 'status IN (?, ?, ?, ?)',
-      whereArgs: ['downloading', 'queued', 'pending', 'cancelling'],
-    );
+    final count = await db.transaction((txn) async {
+      await txn.update(
+        'downloads',
+        {
+          'status': 'cancelled',
+          'lastErrorType': 'ERROR_CANCELLED',
+          'lastErrorMessage': 'Download cancelled',
+          'updatedAt': timestamp,
+        },
+        where: 'status = ?',
+        whereArgs: ['cancelling'],
+      );
+      return txn.update(
+        'downloads',
+        {'status': 'interrupted', 'updatedAt': timestamp},
+        where: 'status IN (?, ?, ?, ?)',
+        whereArgs: ['downloading', 'queued', 'pending', 'pausing'],
+      );
+    });
+    _notifyChanges();
+    return count;
   }
 
   /// Interrupted records for startup recovery sweep / retry. Null [limit]
@@ -797,7 +820,9 @@ class DownloadHistoryDb {
 
   Future<int> clearAll() async {
     final db = await database;
-    return db.delete('downloads');
+    final count = await db.delete('downloads');
+    if (count > 0) _notifyChanges();
+    return count;
   }
 
   /// Pending records for background scheduler execution or queued startup.

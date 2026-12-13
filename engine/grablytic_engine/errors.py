@@ -55,6 +55,7 @@ _ERROR_MAP = {
     "no video formats found": ("ERROR_FORMAT_UNAVAILABLE", True),
     "requested format is not available": ("ERROR_FORMAT_UNAVAILABLE", True),
     "ffmpeg not found": ("ERROR_FFMPEG_MISSING", True),
+    "error opening input files: permission denied": ("ERROR_FILE_PERMISSION", False),
     # Kernel NAME_MAX rejection (ENAMETOOLONG, "Errno 36"). Deterministic:
     # the same name against the same filesystem fails every time, and the
     # user's only cure is a shorter name — so this must never auto-retry.

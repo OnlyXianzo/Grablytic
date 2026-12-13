@@ -27,21 +27,32 @@ import grablytic_engine.downloader as dl_mod
 def _engine_env(tmp_path, monkeypatch):
     """Live engine state with a hook-blind wedging FakeYDL (gate-controlled)."""
     gate = threading.Event()
+    entered_download = threading.Event()
 
     ffmpeg = tmp_path / "ffmpeg"
     ffmpeg.write_text("#!/bin/sh\nexit 0\n")
     import os as _os
     import stat as _stat
+
     _os.chmod(str(ffmpeg), _os.stat(str(ffmpeg)).st_mode | _stat.S_IXUSR)
 
     import grablytic_engine.paths as _paths_mod
+
     saved_paths = dict(_paths_mod._paths)
-    _paths_mod._paths.update({
-        "data_dir": str(tmp_path), "output_dir": str(tmp_path),
-        "cache_dir": str(tmp_path), "ffmpeg_path": str(ffmpeg),
-        "aria2c_path": None, "deno_path": None, "nodejs_path": None,
-        "po_token": None, "cookies_path": None, "ffmpeg_ld_path": None,
-    })
+    _paths_mod._paths.update(
+        {
+            "data_dir": str(tmp_path),
+            "output_dir": str(tmp_path),
+            "cache_dir": str(tmp_path),
+            "ffmpeg_path": str(ffmpeg),
+            "aria2c_path": None,
+            "deno_path": None,
+            "nodejs_path": None,
+            "po_token": None,
+            "cookies_path": None,
+            "ffmpeg_ld_path": None,
+        }
+    )
     dl_mod._active_downloads.clear()
     dl_mod._pending_queue.clear()
 
@@ -54,18 +65,24 @@ def _engine_env(tmp_path, monkeypatch):
             self.hooks.append(fn)
 
         def download(self, urls):
+            entered_download.set()
             gate.wait(timeout=30)  # wedge until the test releases
 
     monkeypatch.setattr(dl_mod, "YoutubeDL", FakeYDL)
     try:
-        yield {"gate": gate}
+        yield {"gate": gate, "entered_download": entered_download}
     finally:
         gate.set()
         deadline = time.time() + 10
         while time.time() < deadline:
-            live = [i for i in dl_mod._active_downloads.values()
-                    if (i.get("thread") is not None
-                        and getattr(i["thread"], "is_alive", lambda: False)())]
+            live = [
+                i
+                for i in dl_mod._active_downloads.values()
+                if (
+                    i.get("thread") is not None
+                    and getattr(i["thread"], "is_alive", lambda: False)()
+                )
+            ]
             if not live:
                 break
             time.sleep(0.05)
@@ -120,6 +137,7 @@ def test_admission_mints_unique_slot_tokens(_engine_env):
 def test_stale_worker_finally_does_not_close_reused_slot(_engine_env):
     dl_mod.start_download(url="https://x.test/s1", download_id="slot-1")
     worker_a = _wait_alive("slot-1")
+    assert _engine_env["entered_download"].wait(timeout=5)
     old_res_q = dl_mod._active_downloads["slot-1"]["result_queue"]
 
     # Wedge, then request cancel (worker stays blocked; terminal pending).

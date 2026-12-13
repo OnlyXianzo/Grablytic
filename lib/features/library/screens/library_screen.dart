@@ -4,17 +4,22 @@ import '../../../core/utils/notification_helper.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/text_styles.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/trust_boundary.dart';
 import '../../../features/home/screens/media_preview_screen.dart';
 import '../../../features/home/widgets/download_overflow_menu.dart';
 import '../../../providers/download_provider.dart';
 import '../../../providers/playlist_provider.dart';
 import '../../../providers/settings_provider.dart';
+import '../../../providers/download_history_provider.dart';
+import '../widgets/recent_downloads_card.dart';
 import 'download_history_screen.dart';
 import 'playlist_details_screen.dart';
 
 class LibraryScreen extends ConsumerStatefulWidget {
-  const LibraryScreen({super.key});
+  const LibraryScreen({super.key, this.historyRequest = 0});
+
+  final int historyRequest;
 
   @override
   ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
@@ -34,10 +39,22 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.historyRequest == 0 ? 0 : 2,
+    );
     _tabController.addListener(() {
       setState(() {}); // Rebuild to show/hide FAB based on active tab
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant LibraryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.historyRequest != oldWidget.historyRequest) {
+      _tabController.animateTo(2);
+    }
   }
 
   @override
@@ -285,58 +302,50 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         statusFilter == 'all' || statusFilter == 'completed';
     final pending = showPending ? sections.pendingIds : const <String>[];
     final failed = showFailed ? sections.failedIds : const <String>[];
-    final completed =
-        showCompleted ? sections.completedIds : const <String>[];
+    final history = showCompleted
+        ? ref.watch(recentDownloadsProvider(query)).valueOrNull
+        : null;
+    final recentIds = history?.map((record) => record.id).toSet() ?? const <String>{};
+    final completed = showCompleted
+        ? sections.completedIds.where((id) => !recentIds.contains(id)).toList()
+        : const <String>[];
+    final recent = showCompleted
+        ? RecentDownloadsCard(
+            query: query,
+            onSeeAll: () {
+              ref.read(downloadHistorySearchProvider.notifier).state = query;
+              ref.read(downloadHistoryStatusFilterProvider.notifier).state =
+                  'completed';
+              _tabController.animateTo(2);
+            },
+          )
+        : null;
 
-    if (sections.allIds.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                width: 72,
-                height: 72,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: colorScheme.primary.withValues(alpha: 0.08),
-                ),
-                child: Icon(
-                  Icons.video_library_outlined,
-                  size: 36,
-                  color: colorScheme.primary.withValues(alpha: 0.7),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'No downloads yet',
-                style: textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: colorScheme.onSurface,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Your completed and ongoing downloads will appear here.',
-                textAlign: TextAlign.center,
-                style: textTheme.bodyMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+    if (recent == null && pending.isEmpty && failed.isEmpty) {
+      return const Center(child: Text('No downloads match this filter.'));
     }
 
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 300),
       child: useGridView
           ? _buildGridView(
-              completed, pending, failed, colorScheme, textTheme, query)
+              completed,
+              pending,
+              failed,
+              colorScheme,
+              textTheme,
+              query,
+              recent,
+            )
           : _buildListView(
-              completed, pending, failed, colorScheme, textTheme, query),
+              completed,
+              pending,
+              failed,
+              colorScheme,
+              textTheme,
+              query,
+              recent,
+            ),
     );
   }
 
@@ -347,6 +356,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     ColorScheme colorScheme,
     TextTheme textTheme,
     String query,
+    Widget? recent,
   ) {
     // Lazily-built slivers: the old eager ListView(children:) constructed
     // every row (thumbnails, progress painters) on each frame — visible
@@ -382,7 +392,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       key: const ValueKey('list'),
       scrollCacheExtent: ScrollCacheExtent.pixels(600),
       slivers: [
-        const SliverToBoxAdapter(child: SizedBox(height: 16)),
+        const SliverToBoxAdapter(child: SizedBox(height: GrablyticSpacing.lg)),
+        if (recent != null)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              GrablyticSpacing.pageInset(context),
+              0,
+              GrablyticSpacing.pageInset(context),
+              GrablyticSpacing.lg,
+            ),
+            sliver: SliverToBoxAdapter(child: recent),
+          ),
+
         if (pending.isNotEmpty) ...[
           sectionHeader('Pending downloads', colorScheme.primary),
           SliverList.builder(
@@ -442,32 +463,48 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
     ColorScheme colorScheme,
     TextTheme textTheme,
     String query,
+    Widget? recent,
   ) {
     final all = [...pending, ...failed, ...completed];
     // Flags recovered from section ranges (same partition as _buildListView).
     bool rangeIsDownloading(int i) => i < pending.length;
     bool rangeIsError(int i) =>
         i >= pending.length && i < pending.length + failed.length;
-    return GridView.builder(
+    return CustomScrollView(
       key: const ValueKey('grid'),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        mainAxisSpacing: 12,
-        crossAxisSpacing: 12,
-        childAspectRatio: 0.7,
-      ),
-      itemCount: all.length,
-      itemBuilder: (context, index) {
-        return _LibraryGridCard(
-          id: all[index],
-          colorScheme: colorScheme,
-          textTheme: textTheme,
-          isDownloading: rangeIsDownloading(index),
-          isError: rangeIsError(index),
-          query: query,
-        );
-      },
+      slivers: [
+        const SliverToBoxAdapter(child: SizedBox(height: GrablyticSpacing.lg)),
+        if (recent != null)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              GrablyticSpacing.pageInset(context),
+              0,
+              GrablyticSpacing.pageInset(context),
+              GrablyticSpacing.lg,
+            ),
+            sliver: SliverToBoxAdapter(child: recent),
+          ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 100),
+          sliver: SliverGrid.builder(
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 12,
+              crossAxisSpacing: 12,
+              childAspectRatio: 0.7,
+            ),
+            itemCount: all.length,
+            itemBuilder: (context, index) => _LibraryGridCard(
+              id: all[index],
+              colorScheme: colorScheme,
+              textTheme: textTheme,
+              isDownloading: rangeIsDownloading(index),
+              isError: rangeIsError(index),
+              query: query,
+            ),
+          ),
+        ),
+      ],
     );
   }
 

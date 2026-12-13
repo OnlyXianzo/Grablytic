@@ -79,6 +79,11 @@ lines, and expose full paths or identifiers in an appropriate details control.
   and Save to in a single control strip. Keep active downloads and recent
   media in separate sections. Keep the existing scheduler, offline queue,
   batch routes and recovery actions.
+- **Recent downloads.** Use [RecentDownloadsCard](lib/features/library/widgets/recent_downloads_card.dart)
+  on Home and in Library Videos. Keep up to four completed items in one tonal
+  card with compact thumbnail, title, date and file size rows. Use saved
+  history so the rows are available after restart. **See all** opens History
+  with the completed filter.
 - **Download card.** Use [DownloadCard](lib/features/home/widgets/download_card.dart)
   with actual engine state. The header holds artwork, title, status and overflow
   actions. Transfer bytes and percentage sit above a full-width progress

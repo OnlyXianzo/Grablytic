@@ -136,6 +136,8 @@ class ErrorRecoveryCard extends StatelessWidget {
         return (Icons.vpn_key, 'Configure Proxy', onOpenProxy);
       case 'ERROR_FORMAT_UNAVAILABLE':
         return (Icons.tune, 'Pick Format', onPickFormat);
+      case 'ERROR_FILE_PERMISSION':
+        return (Icons.lock_outline, 'Input access denied', null);
       case 'ERROR_FILE_LOCKED':
         return (Icons.warning, 'Overwrite', onRetry);
       // Kernel rejected the name (NAME_MAX/ENAMETOOLONG). Retrying the

@@ -26,6 +26,7 @@ def _engine_env(tmp_path, monkeypatch):
     wedge: cooperative cancel can never observe it.
     """
     gate = threading.Event()
+    entered_download = threading.Event()
     calls = {"downloads": 0}
 
     ffmpeg = tmp_path / "ffmpeg"
@@ -65,11 +66,12 @@ def _engine_env(tmp_path, monkeypatch):
 
         def download(self, urls):
             calls["downloads"] += 1
+            entered_download.set()
             gate.wait(timeout=30)  # wedge: no hooks fire while blocked
 
     monkeypatch.setattr(dl_mod, "YoutubeDL", FakeYDL)
     try:
-        yield {"gate": gate, "calls": calls}
+        yield {"gate": gate, "calls": calls, "entered_download": entered_download}
     finally:
         gate.set()
         # Release + reap any live workers so no thread/expired entry leaks
@@ -127,6 +129,7 @@ def test_cancel_inflight_returns_cancelling_not_cancelled(_engine_env):
     r = dl_mod.start_download(url="https://x.test/1", download_id="hon-1")
     assert r["success"] is True
     worker = _wait_alive("hon-1")
+    assert _engine_env["entered_download"].wait(timeout=5)
 
     res = dl_mod.cancel_download("hon-1")
     assert res["success"] is True
@@ -150,6 +153,7 @@ def test_watchdog_frees_wedged_worker_and_slot(_engine_env, monkeypatch):
     r = dl_mod.start_download(url="https://x.test/2", download_id="hon-2")
     assert r["success"] is True
     _wait_alive("hon-2")
+    assert _engine_env["entered_download"].wait(timeout=5)
 
     res = dl_mod.cancel_download("hon-2")
     assert res.get("cancelling") is True

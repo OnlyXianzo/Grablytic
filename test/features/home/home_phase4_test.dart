@@ -4,12 +4,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:grablytic/core/database/download_history_db.dart';
 import 'package:grablytic/core/engine/engine_provider.dart';
 import 'package:grablytic/core/engine/extraction_cache.dart';
 import 'package:grablytic/core/engine/mock_engine_service.dart';
 import 'package:grablytic/features/home/screens/home_screen.dart';
 import 'package:grablytic/features/home/screens/format_picker_screen.dart';
 import 'package:grablytic/features/settings/screens/presets_screen.dart';
+import 'package:grablytic/providers/download_history_provider.dart';
 import 'package:grablytic/providers/download_provider.dart';
 import 'package:grablytic/providers/resume_provider.dart';
 import 'package:grablytic/providers/settings_provider.dart';
@@ -28,6 +30,7 @@ Future<void> _pumpHome(
   SharedPreferences prefs,
   MockEngineService engine, {
   List<DownloadItem> items = const [],
+  List<DownloadRecord> history = const [],
   VoidCallback? onSeeAll,
 }) async {
   await tester.pumpWidget(
@@ -36,6 +39,7 @@ Future<void> _pumpHome(
         sharedPreferencesProvider.overrideWithValue(prefs),
         engineProvider.overrideWithValue(engine),
         resumeProvider.overrideWith((ref) => _NoopResumeNotifier(ref)),
+        recentDownloadsProvider.overrideWith((ref, _) async => history),
         downloadProvider.overrideWith((ref) {
           final notifier = DownloadNotifier(engine);
           for (final item in items) {
@@ -83,23 +87,25 @@ void main() {
   setUp(() => ExtractionCache.instance.clear());
 
   group('Home P4-3 fidelity (hero + pill + opts + sections)', () {
-    testWidgets('hero shows brand row and headline, Download submits URL', (
-      tester,
-    ) async {
-      SharedPreferences.setMockInitialValues({'onboardingCompleted': true});
-      final prefs = await SharedPreferences.getInstance();
-      await _pumpHome(tester, prefs, MockEngineService());
-      expect(find.text('Save media offline'), findsOneWidget);
-      expect(find.text('Grab'), findsOneWidget);
-      await tester.enterText(
-        find.byType(TextField),
-        'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-      );
-      await tester.pump();
-      await tester.tap(find.text('Grab'));
-      await tester.pumpAndSettle();
-      expect(find.byType(FormatPickerScreen), findsOneWidget);
-    });
+    testWidgets(
+      'brand and download box appear without the promotional headline',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({'onboardingCompleted': true});
+        final prefs = await SharedPreferences.getInstance();
+        await _pumpHome(tester, prefs, MockEngineService());
+        expect(find.text('Grablytic'), findsWidgets);
+        expect(find.text('Save media offline'), findsNothing);
+        expect(find.text('Grab'), findsOneWidget);
+        await tester.enterText(
+          find.byType(TextField),
+          'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        );
+        await tester.pump();
+        await tester.tap(find.text('Grab'));
+        await tester.pumpAndSettle();
+        expect(find.byType(FormatPickerScreen), findsOneWidget);
+      },
+    );
 
     testWidgets('opts tiles show real defaults and navigate', (tester) async {
       SharedPreferences.setMockInitialValues({
@@ -151,7 +157,9 @@ void main() {
             downloadedBytes: 20,
             totalBytes: 100,
           ),
-          DownloadItem(
+        ],
+        history: [
+          DownloadRecord(
             id: 'dl-2',
             title: 'Done One',
             url: 'https://example.com/2',
@@ -162,7 +170,7 @@ void main() {
       );
       expect(find.widgetWithText(SectionLabel, 'Downloading'), findsOneWidget);
       expect(find.text('Live One'), findsOneWidget);
-      expect(find.text('Recent'), findsOneWidget);
+      expect(find.text('Recent downloads'), findsOneWidget);
       expect(find.text('Done One'), findsOneWidget);
       await tester.ensureVisible(find.text('See all'));
       await tester.pumpAndSettle();

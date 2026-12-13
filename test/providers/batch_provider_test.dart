@@ -72,6 +72,7 @@ class _ThrowingEngine extends MockEngineService {
 /// for the duration of the test.
 class _HangingEngine extends MockEngineService {
   final List<String> cancelled = [];
+  final admission = Completer<Map<String, dynamic>>();
 
   @override
   Future<Map<String, dynamic>> startDownload({
@@ -80,7 +81,7 @@ class _HangingEngine extends MockEngineService {
     required Map<String, dynamic> config,
     required String networkType,
   }) {
-    return Completer<Map<String, dynamic>>().future;
+    return admission.future;
   }
 
   @override
@@ -393,6 +394,27 @@ void main() {
     // The engine id is reserved before the status change, so a cancel that
     // lands here can still reach the running transfer.
     expect(engine.cancelled, [engineId]);
+    expect(
+      container.read(batchProvider).items.single.status,
+      BatchItemStatus.failed,
+    );
+  });
+
+  test('a late admission receives a new cancel request', () async {
+    final engine = _HangingEngine();
+    final container = await _container(engine);
+    final notifier = container.read(batchProvider.notifier);
+
+    notifier.startBatch([_item('A')]);
+    await Future.delayed(const Duration(milliseconds: 100));
+    final id = container.read(batchProvider).items.single.downloadId;
+    notifier.cancelItem(0);
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.cancelled, [id]);
+
+    engine.admission.complete({'success': true});
+    await Future<void>.delayed(Duration.zero);
+    expect(engine.cancelled, [id, id]);
     expect(
       container.read(batchProvider).items.single.status,
       BatchItemStatus.failed,

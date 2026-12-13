@@ -260,7 +260,7 @@ class BatchNotifier extends StateNotifier<BatchState> {
   }
 
   /// Mark pending and dispatching items failed and invalidate async results.
-  /// Clears the schedule pause; does not send cancellation to the engine.
+  /// Clears the schedule pause and requests engine cancellation for active items.
   void cancelAll() {
     _generation++;
     for (final item in state.items) {
@@ -395,41 +395,65 @@ class BatchNotifier extends StateNotifier<BatchState> {
     required Map<String, dynamic> baseConfig,
   }) async {
     try {
-      final settingsConfig = await secureSettingsDownloadConfig(_ref.read(settingsProvider.notifier));
-      if (!mounted || generation != _generation) return;
-      final config = <String, dynamic>{...baseConfig, ...settingsConfig};
-      final result = await engine.startDownload(
-        url: item.url, downloadId: downloadId, config: config, networkType: 'wifi',
+      final settingsConfig = await secureSettingsDownloadConfig(
+        _ref.read(settingsProvider.notifier),
       );
       if (!mounted || generation != _generation) return;
-      if (result['success'] == true) {
-        // The user may have cancelled this item while the engine was
-        // starting. A cancel marks it failed; without this guard the
-        // success branch flipped it back to completed and the row claimed
-        // a download the user had just cancelled.
-        // (No early return: falling through still advances the queue.)
-        if (_isStillDownloading(index)) {
-          _ref.read(downloadProvider.notifier).addDownload(DownloadItem(
-            id: downloadId, title: item.title, url: item.url,
-            status: result['queued'] == true ? 'queued' : 'downloading',
-            thumbnailUrl: item.thumbnailUrl, config: config,
-          ));
-          final playlistId = state.playlistId;
-          if (playlistId != null) {
-            _ref.read(playlistProvider.notifier).addDownloadToPlaylist(playlistId, downloadId);
-          }
-          _updateItem(index, status: BatchItemStatus.completed, progress: 1.0);
+      if (!_isStillDownloading(index, downloadId)) {
+        processNext();
+        return;
+      }
+      final config = <String, dynamic>{...baseConfig, ...settingsConfig};
+      final result = await engine.startDownload(
+        url: item.url,
+        downloadId: downloadId,
+        config: config,
+        networkType: 'wifi',
+      );
+      final accepted = result['success'] == true;
+      final ownsItem =
+          mounted &&
+          generation == _generation &&
+          _isStillDownloading(index, downloadId);
+      if (!ownsItem) {
+        // An earlier Cancel can reach the engine before admission. Cancel
+        // again once an accepted start confirms the worker exists.
+        if (accepted) await engine.cancelDownload(downloadId);
+      } else if (accepted) {
+        _ref
+            .read(downloadProvider.notifier)
+            .addDownload(
+              DownloadItem(
+                id: downloadId,
+                title: item.title,
+                url: item.url,
+                status: result['queued'] == true ? 'queued' : 'downloading',
+                thumbnailUrl: item.thumbnailUrl,
+                config: config,
+              ),
+            );
+        final playlistId = state.playlistId;
+        if (playlistId != null) {
+          _ref
+              .read(playlistProvider.notifier)
+              .addDownloadToPlaylist(playlistId, downloadId);
         }
-      } else if (_isStillDownloading(index)) {
-        _updateItem(index, status: BatchItemStatus.failed,
+        _updateItem(index, status: BatchItemStatus.completed, progress: 1.0);
+      } else {
+        _updateItem(
+          index,
+          status: BatchItemStatus.failed,
           lastErrorType: _stringOrNull(result['error_type']),
           lastErrorMessage: _stringOrNull(result['error_message']));
       }
     } catch (error) {
       if (!mounted || generation != _generation) return;
-      if (_isStillDownloading(index)) {
-        _updateItem(index, status: BatchItemStatus.failed,
-            lastErrorMessage: '$error');
+      if (_isStillDownloading(index, downloadId)) {
+        _updateItem(
+          index,
+          status: BatchItemStatus.failed,
+          lastErrorMessage: '$error',
+        );
       }
     }
     if (mounted && generation == _generation) processNext();
@@ -449,9 +473,11 @@ class BatchNotifier extends StateNotifier<BatchState> {
 
   /// True when [index] still points at an item the batch owns as
   /// `downloading` — i.e. nobody cancelled or replaced it meanwhile.
-  bool _isStillDownloading(int index) {
+  bool _isStillDownloading(int index, String downloadId) {
     if (index < 0 || index >= state.items.length) return false;
-    return state.items[index].status == BatchItemStatus.downloading;
+    final item = state.items[index];
+    return item.downloadId == downloadId &&
+        item.status == BatchItemStatus.downloading;
   }
 
   /// Engine results are typed `dynamic`; an integer code used to throw a

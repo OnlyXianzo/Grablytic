@@ -28,6 +28,7 @@ import 'batch_import_screen.dart';
 import '../widgets/error_recovery_card.dart';
 import '../widgets/download_card.dart';
 import '../../settings/screens/log_viewer_screen.dart';
+import '../../library/widgets/recent_downloads_card.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../core/utils/local_analytics.dart';
 import '../../../core/utils.dart';
@@ -56,7 +57,6 @@ class HomeScreen extends ConsumerWidget {
     final downloadingIds = sections.allIds.where(
       (id) => !completed.contains(id) && !failed.contains(id),
     );
-    final recentIds = sections.completedIds.take(3).toList();
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
@@ -90,8 +90,7 @@ class HomeScreen extends ConsumerWidget {
                 textTheme: textTheme,
               ),
               const OfflineQueueBanner(),
-              // Hero section: brand header with editorial typography.
-              _HeroSection(colorScheme: colorScheme),
+              const _BrandHeader(),
               const SizedBox(height: 18),
               LayoutBuilder(
                 builder: (context, constraints) {
@@ -150,28 +149,7 @@ class HomeScreen extends ConsumerWidget {
                       ],
                       const _ResumeScanSection(),
                       const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          const Expanded(child: SectionLabel('Recent')),
-                          if (onSeeAll != null && recentIds.isNotEmpty)
-                            TextButton(
-                              onPressed: onSeeAll,
-                              child: const Text('See all'),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: GrablyticSpacing.md),
-                      if (recentIds.isEmpty)
-                        Text(
-                          'Your saved media appears here.',
-                          style: textTheme.supporting,
-                        )
-                      else
-                        for (final id in recentIds)
-                          RepaintBoundary(
-                            key: ValueKey(id),
-                            child: _DownloadCardWithError(id: id),
-                          ),
+                      RecentDownloadsCard(onSeeAll: onSeeAll),
                     ],
                   );
                   final wide = constraints.maxWidth >= 720;
@@ -206,41 +184,23 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-class _HeroSection extends ConsumerWidget {
-  final ColorScheme colorScheme;
-  const _HeroSection({required this.colorScheme});
+class _BrandHeader extends ConsumerWidget {
+  const _BrandHeader();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final logoVariant = LogoVariant.fromStored(
       ref.watch(settingsProvider).logoVariant,
     );
-    final textTheme = Theme.of(context).textTheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Row(
       children: [
-        // Brand row with crisp aligned logo mark + wordmark (no floating batch button)
-        Row(
-          children: [
-            AdaptiveLogo(
-              size: 28,
-              borderRadius: BorderRadius.circular(8),
-              variant: logoVariant,
-            ),
-            const SizedBox(width: 10),
-            Text('Grablytic', style: textTheme.brandTitle),
-          ],
+        AdaptiveLogo(
+          size: 28,
+          borderRadius: BorderRadius.circular(GrablyticRadii.sm),
+          variant: logoVariant,
         ),
-        const SizedBox(height: 18),
-        Text('Save media offline', style: textTheme.pageHeading),
-        const SizedBox(height: GrablyticSpacing.sm),
-        Text(
-          'Paste a link or search by name. Files stay local.',
-          style: textTheme.supporting.copyWith(
-            color: colorScheme.onSurfaceVariant,
-          ),
-        ),
+        const SizedBox(width: GrablyticSpacing.sm),
+        Text('Grablytic', style: Theme.of(context).textTheme.brandTitle),
       ],
     );
   }
