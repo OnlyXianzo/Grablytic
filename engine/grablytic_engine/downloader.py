@@ -163,13 +163,12 @@ class _DownloadPopen(Popen):
 
     def __exit__(self, exc_type, exc, traceback):
         try:
-            result = super().__exit__(exc_type, exc, traceback)
+            super().__exit__(exc_type, exc, traceback)
         finally:
             if self._cancel is not None:
                 self._cancel.unregister(self)
         if exc_type is None and self._cancel is not None and self._cancel.is_set():
             raise KeyboardInterrupt("Download cancelled by user")
-        return result
 
 
 # Patch the two synchronous seams rather than the shared yt-dlp Popen class.
