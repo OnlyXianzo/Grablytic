@@ -15,6 +15,7 @@
 | Per-item controls | Overflow menu: redownload, audio re-fetch, delete (file + history), per-download logs | Home / Library item |
 | Section cutting | FFmpeg-only `download_sections` (`*10:15-20:00`), `force_keyframes_at_cuts`; bad specs warn-and-skip | Advanced |
 | Resume & DB recovery | SQLite schema v8 execution snapshots (`configJson`, byte counters, queue position), 5s heartbeat, automatic startup recovery sweep in `DownloadNotifier`, safe `BootReceiver` (reboot recovery without an illegal background FGS start), plus a bounded `.part` scan up to 4 subfolder levels (marks exhausted after 3 failed attempts and cleans companion `.part.aria2` / `.ytdl` sidecars) | Automatic |
+| Completed-item checkpoint | A retry of the same job skips finished items, including items whose files were moved or deleted. The checkpoint only returns paths that still match the recorded files. Choose a fresh download to fetch the files again. | Automatic |
 | Archive | `download_archive` skips repeats; optional per-folder archives | Download Archive |
 | Scheduling | Time window + weekdays queue gating | Schedule |
 | Observed sources & WorkManager | Android WorkManager `ObservedSourcesPollWorker` (`observed-sources-poll`, zero exact alarms), two-tier poll (Atom RSS tier 1, Chaquopy fallback tier 2), `seen_source_videos` deduplication, auto-queueing into the `downloads` table | Observed Sources & Settings → Schedule |
@@ -22,7 +23,7 @@
 | Live | `live_from_start` for livestreams | Advanced |
 | Rate & retries | Rate limit, retries (10), fragment retries (10), sleep interval, concurrent fragments (2, up to 16), socket timeout (30) | Network |
 | Proxy & geo | HTTP/SOCKS proxy, `geo_bypass`, VPN hints on classified errors | Network / Privacy |
-| aria2c | Parallel fragments `-x1..16` (default 5), `--max-download-limit` (validated), 1 MB splits; progressive only; DASH/HLS stay native | aria2c toggle |
+| aria2c | Parallel fragments `-x1..16` (default 5), `--max-download-limit` (validated), 1 MB splits; progressive only; stock Android builds have no aria2c binary, and DASH/HLS use the native downloader | aria2c toggle |
 | Keep-alive (Android) | `dataSync` foreground service with progress notification | Automatic |
 
 ## Media and metadata

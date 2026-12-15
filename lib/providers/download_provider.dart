@@ -1113,6 +1113,7 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
     if (fresh) {
       config['force_overwrite'] = true;
       config['ignore_archive'] = true;
+      config['recovery_generation'] = _uuid.v4();
     }
 
     // Optimistic "downloading" before the engine answered made a REJECTED
@@ -1206,7 +1207,8 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
           ? d.copyWith(status: queued ? 'queued' : 'downloading')
           : d,
     );
-    if (resumingPause && acceptedIndex != null) {
+    if (acceptedIndex != null) {
+      // Keep the accepted retry and its configuration available after restart.
       final accepted = state[acceptedIndex];
       if (accepted.status == 'downloading' || accepted.status == 'queued') {
         _persistRecord(accepted);
@@ -1268,6 +1270,7 @@ class DownloadNotifier extends StateNotifier<List<DownloadItem>> {
     // Fresh artifact: never hit the completed-file skip or archive skip.
     config['force_overwrite'] = true;
     config['ignore_archive'] = true;
+    config['recovery_generation'] = newId;
     Map<String, dynamic> result;
     try {
       final launchConfig = await _configWithSecureProxy(config);

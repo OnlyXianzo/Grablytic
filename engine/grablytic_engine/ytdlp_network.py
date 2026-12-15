@@ -172,6 +172,38 @@ class _GuardedUrllibRH(_UrllibRH):
 class GuardedYoutubeDL(_YoutubeDL):
     """YoutubeDL configured to use the pinned urllib transport exclusively."""
 
+    recovered_output = None
+    _checkpoint_errors = 0
+
+    def report_error(self, *args, **kwargs):
+        self._checkpoint_errors += 1
+        return super().report_error(*args, **kwargs)
+
+    def in_download_archive(self, info_dict):
+        checkpoint = self.params.get("_grablytic_checkpoint")
+        if checkpoint is not None:
+            recovered = checkpoint.recover(self._make_archive_id(info_dict))
+            if recovered is not None:
+                if recovered:
+                    self.recovered_output = recovered[-1]
+                return True
+        return super().in_download_archive(info_dict)
+
+    def process_video_result(self, info_dict, download=True):
+        before = self._checkpoint_errors
+        result = super().process_video_result(info_dict, download)
+        checkpoint = self.params.get("_grablytic_checkpoint")
+        if checkpoint is not None and download and before == self._checkpoint_errors:
+            outputs = result.get("requested_downloads") or []
+            if outputs and all(
+                item.get("__write_download_archive") is True for item in outputs
+            ):
+                checkpoint.record(
+                    self._make_archive_id(result),
+                    [item.get("filepath") for item in outputs],
+                )
+        return result
+
     def build_request_director(self, handlers, preferences=None):
         return super().build_request_director([_GuardedUrllibRH], preferences)
 

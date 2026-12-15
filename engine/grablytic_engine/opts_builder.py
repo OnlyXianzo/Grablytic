@@ -879,7 +879,6 @@ def _is_android_app() -> bool:
 
 def _configure_js_runtime(opts: dict, paths: dict) -> None:
     import os
-    from grablytic_engine.po_token import detect_js_runtime
 
     # Runtime paths are execution inputs: yt-dlp spawns deno/node for EJS
     # challenge solving. Check isfile+X_OK at each branch; shutil.which results
@@ -911,20 +910,13 @@ def _configure_js_runtime(opts: dict, paths: dict) -> None:
         opts["remote_components"] = ["ejs:github"]
         return
 
-    runtime_info = detect_js_runtime()
-    runtime_name = runtime_info["name"]
-
-    if runtime_name == "deno":
-        if _is_exec(deno_path):
-            opts["js_runtimes"] = {"deno": {"path": deno_path}}
-            opts["remote_components"] = ["ejs:github"]
-            return
-
-    if runtime_name == "quickjs":
-        if shutil_which("qjs"):
-            opts["js_runtimes"] = {"quickjs": {}}
-            opts["remote_components"] = ["ejs:github"]
-            return
+    # yt-dlp runs the QuickJS CLI. The in-process Python binding cannot
+    # satisfy this executable, and is only used by po_token.py.
+    quickjs_path = shutil_which("qjs")
+    if _is_exec(quickjs_path):
+        opts["js_runtimes"] = {"quickjs": {"path": quickjs_path}}
+        opts["remote_components"] = ["ejs:github"]
+        return
 
     node_path = (
         paths.get("nodejs_path") or os.environ.get("NODE_PATH") or shutil_which("node")

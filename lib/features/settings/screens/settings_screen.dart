@@ -684,7 +684,9 @@ class NetworkSettingsScreen extends ConsumerWidget {
               _SettingSwitch(
                 icon: Icons.air,
                 title: 'Use aria2c accelerator',
-                subtitle: 'Multi-connection download acceleration',
+                subtitle: Platform.isAndroid
+                    ? 'Requires a build that bundles aria2c. Stock Android builds use the native downloader.'
+                    : 'Multi-connection acceleration for compatible direct downloads',
                 value: settings.aria2cEnabled,
                 onChanged: () => ref
                     .read(settingsProvider.notifier)
